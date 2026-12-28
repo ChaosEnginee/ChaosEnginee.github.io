@@ -1,0 +1,911 @@
+import { DiscordSDK } from './sdk/index.mjs';
+
+const $ = (id) => document.getElementById(id);
+const SCREENS = ['loading', 'error', 'age-gate', 'blocked', 'no-profile', 'deck-screen'];
+
+const state = {
+  cfg: null,
+  sdk: null,
+  token: null,
+  me: null,
+  deck: [],
+  busy: false,
+  loadingDeck: false,
+  prefSelection: null,
+  toastTimer: null,
+};
+
+function showScreen(id) {
+  for (const name of SCREENS) {
+    const el = $(name);
+    if (el) el.classList.toggle('hidden', name !== id);
+  }
+}
+
+function showError(title, message) {
+  $('error-title').textContent = title || 'SparkCord couldn’t load';
+  $('error-message').textContent = message || 'Something went wrong. Close the Activity and try again.';
+  showScreen('error');
+}
+
+function showToast(message, ms = 2800) {
+  const el = $('toast');
+  if (!message) {
+    el.classList.add('hidden');
+    return;
+  }
+  el.textContent = message;
+  el.classList.remove('hidden');
+  if (state.toastTimer) clearTimeout(state.toastTimer);
+  state.toastTimer = setTimeout(() => el.classList.add('hidden'), ms);
+}
+
+function stripMarkdown(text) {
+  return String(text || '').replace(/\*\*|__|`/g, '');
+}
+
+function wait(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function sessionStorageKey() {
+  return `sparkcord_activity_session_${state.sdk ? state.sdk.instanceId : 'unknown'}`;
+}
+
+function loadCachedToken() {
+  try {
+    const raw = sessionStorage.getItem(sessionStorageKey());
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed.token === 'string' ? parsed.token : null;
+  } catch {
+    return null;
+  }
+}
+
+function cacheToken(token) {
+  try {
+    if (token) sessionStorage.setItem(sessionStorageKey(), JSON.stringify({ token }));
+    else sessionStorage.removeItem(sessionStorageKey());
+  } catch {
+    /* storage may be unavailable inside embedded frames */
+  }
+}
+
+async function authorizeCode() {
+  if (!state.cfg || !state.cfg.oauth_enabled) return null;
+  try {
+    const res = await state.sdk.commands.authorize({
+      client_id: String(state.cfg.app_id),
+      response_type: 'code',
+      state: '',
+      prompt: 'none',
+      scope: ['identify'],
+    });
+    return res && res.code ? res.code : null;
+  } catch (err) {
+    console.warn('Discord authorize failed; falling back to Activity instance verification.', err);
+    return null;
+  }
+}
+
+async function establishSession() {
+  const code = await authorizeCode();
+  const body = { instance_id: state.sdk.instanceId };
+  if (code) body.code = code;
+  const resp = await fetch('/api/session', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'bypass-tunnel-reminder': '1' },
+    body: JSON.stringify(body),
+    cache: 'no-store',
+  });
+  let payload = {};
+  try {
+    payload = await resp.json();
+  } catch {
+    payload = {};
+  }
+  if (!resp.ok || !payload.ok) {
+    const err = new Error(payload.error || `Couldn’t start the SparkCord session (HTTP ${resp.status}).`);
+    err.code = payload.code;
+    err.status = resp.status;
+    throw err;
+  }
+  state.token = payload.token;
+  cacheToken(payload.token);
+  return payload;
+}
+
+async function apiFetch(path, opts = {}, allowRetry = true) {
+  const headers = new Headers(opts.headers || {});
+  headers.set('bypass-tunnel-reminder', '1');
+  if (state.token) headers.set('Authorization', `Bearer ${state.token}`);
+  const init = {
+    method: opts.method || (opts.json !== undefined ? 'POST' : 'GET'),
+    headers,
+    cache: opts.cache || 'no-store',
+  };
+  if (opts.json !== undefined) {
+    headers.set('Content-Type', 'application/json');
+    init.body = JSON.stringify(opts.json);
+  } else if (opts.body !== undefined) {
+    init.body = opts.body;
+  }
+  const resp = await fetch(path, init);
+  if (resp.status === 401 && allowRetry && path !== '/api/session') {
+    cacheToken(null);
+    state.token = null;
+    await establishSession();
+    return apiFetch(path, opts, false);
+  }
+  return resp;
+}
+
+async function apiJson(path, opts = {}) {
+  const resp = await apiFetch(path, opts);
+  let data = {};
+  try {
+    data = await resp.json();
+  } catch {
+    data = {};
+  }
+  if (!resp.ok || data.ok === false) {
+    const err = new Error(data.error || `Request failed (HTTP ${resp.status}).`);
+    err.code = data.code;
+    err.status = resp.status;
+    err.data = data;
+    throw err;
+  }
+  return data;
+}
+
+async function startSession() {
+  state.token = loadCachedToken();
+  if (!state.token) await establishSession();
+}
+
+async function boot() {
+  showScreen('loading');
+  try {
+    const cfgResp = await fetch('/api/config', { cache: 'no-store', headers: { 'bypass-tunnel-reminder': '1' } });
+    state.cfg = await cfgResp.json();
+    if (!state.cfg || !state.cfg.ok) throw new Error('SparkCord Activity configuration is unavailable.');
+
+    if (!state.sdk) {
+      try {
+        state.sdk = new DiscordSDK(String(state.cfg.app_id), {
+          disableConsoleLogOverride: true,
+        });
+      } catch (err) {
+        console.warn('DiscordSDK init failed:', err);
+        showError(
+          'Open SparkCord inside Discord',
+          'This page only works inside Discord. Open your SparkCord profile card and tap 🎮 Launch Activity, or run /activity in Discord.'
+        );
+        return;
+      }
+    }
+
+    await state.sdk.ready();
+    await startSession();
+    await refreshMe();
+  } catch (err) {
+    console.error('SparkCord Activity boot failed:', err);
+    if (err.code === 'multi_user' || err.code === 'multi_user_no_oauth') {
+      showError('Launch SparkCord privately', err.message);
+    } else if (err.code === 'instance_not_found' || err.code === 'session_expired') {
+      showError('Activity session expired', err.message || 'Close this Activity and launch it again from Discord.');
+    } else {
+      showError('SparkCord couldn’t load', err.message || 'Close this Activity and try again.');
+    }
+  }
+}
+
+async function refreshMe() {
+  const me = await apiJson('/api/me');
+  state.me = me;
+  if (!me.age_verified) {
+    showScreen('age-gate');
+    return false;
+  }
+  if (!me.has_profile) {
+    showScreen('no-profile');
+    return false;
+  }
+  showScreen('deck-screen');
+  updatePrefHint();
+  await loadDeck();
+  return true;
+}
+
+function revokeDeck() {
+  for (const item of state.deck) {
+    if (item && item.blobUrl) {
+      try {
+        URL.revokeObjectURL(item.blobUrl);
+      } catch {
+        /* noop */
+      }
+    }
+  }
+}
+
+function replaceDeck(items) {
+  revokeDeck();
+  state.deck = (items || []).map((item) => ({
+    ...item,
+    blobUrl: null,
+    imgPromise: null,
+  }));
+}
+
+function setDeckLoading(visible, text) {
+  const el = $('deck-loading');
+  if (!el) return;
+  if (text) {
+    const label = el.querySelector('span');
+    if (label) label.textContent = text;
+  }
+  el.classList.toggle('hidden', !visible);
+}
+
+function updateActionButtons() {
+  const enabled = !state.busy && !state.loadingDeck && state.deck.length > 0;
+  for (const id of ['btn-block', 'btn-pass', 'btn-like']) {
+    const el = $(id);
+    if (el) el.disabled = !enabled;
+  }
+}
+
+function updateDeckCount() {
+  const el = $('deck-count');
+  if (!el) return;
+  const n = state.deck.length;
+  if (!n) {
+    el.textContent = 'No profiles waiting';
+    return;
+  }
+  el.textContent = `${n} profile${n === 1 ? '' : 's'} waiting`;
+}
+
+function updateSharedPill(item) {
+  const el = $('shared-pill');
+  if (!el) return;
+  const shared = (item && Array.isArray(item.shared)) ? item.shared : [];
+  if (!shared.length) {
+    el.classList.add('hidden');
+    el.textContent = '';
+    return;
+  }
+  el.textContent = `🤝 You both love: ${shared.slice(0, 4).join(', ')}`;
+  el.classList.remove('hidden');
+}
+
+function updatePrefHint() {
+  const el = $('pref-hint');
+  if (!el) return;
+  const me = state.me;
+  if (!me) {
+    el.classList.add('hidden');
+    return;
+  }
+  const pref = me.preferred_gender || 'everyone';
+  if (pref === 'everyone') {
+    el.classList.add('hidden');
+    el.textContent = '';
+    return;
+  }
+  const opt = (me.gender_options || []).find((o) => o.value === pref);
+  const label = opt ? opt.label : pref;
+  el.textContent = `🎚️ Showing: ${label} · SparkCord+`;
+  el.classList.remove('hidden');
+}
+
+async function ensureCardImage(item) {
+  if (!item) throw new Error('Missing profile.');
+  if (item.blobUrl) return item.blobUrl;
+  if (!item.imgPromise) {
+    item.imgPromise = (async () => {
+      const resp = await apiFetch(`/api/card/${encodeURIComponent(item.user_id)}`);
+      if (!resp.ok) {
+        let payload = {};
+        try {
+          payload = await resp.json();
+        } catch {
+          payload = {};
+        }
+        const err = new Error(payload.error || 'Could not load that profile card.');
+        err.status = resp.status;
+        err.code = payload.code;
+        throw err;
+      }
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      item.blobUrl = url;
+      return url;
+    })().catch((err) => {
+      item.imgPromise = null;
+      throw err;
+    });
+  }
+  return item.imgPromise;
+}
+
+function buildCardElement(item, isTop) {
+  const el = document.createElement('div');
+  el.className = `swipe-card ${isTop ? 'top' : 'behind'}`;
+  const img = document.createElement('img');
+  img.src = item.blobUrl;
+  img.alt = `${item.display_name || 'SparkCord member'} profile card`;
+  img.draggable = false;
+  img.setAttribute('draggable', 'false');
+  el.appendChild(img);
+  if (isTop) {
+    const like = document.createElement('div');
+    like.className = 'stamp like';
+    like.textContent = 'LIKE';
+    like.style.opacity = '0';
+    el.appendChild(like);
+    const nope = document.createElement('div');
+    nope.className = 'stamp nope';
+    nope.textContent = 'NOPE';
+    nope.style.opacity = '0';
+    el.appendChild(nope);
+  }
+  return el;
+}
+
+function removeTopLocal() {
+  const top = state.deck.shift();
+  if (top && top.blobUrl) {
+    try {
+      URL.revokeObjectURL(top.blobUrl);
+    } catch {
+      /* noop */
+    }
+  }
+  updateDeckCount();
+}
+
+function resetCardTransform(el) {
+  if (!el) return;
+  el.classList.remove('dragging');
+  el.style.setProperty('--x', '0px');
+  el.style.setProperty('--y', '0px');
+  el.style.setProperty('--r', '0deg');
+  el.style.setProperty('--s', '1');
+  el.style.opacity = '1';
+  const like = el.querySelector('.stamp.like');
+  const nope = el.querySelector('.stamp.nope');
+  if (like) like.style.opacity = '0';
+  if (nope) nope.style.opacity = '0';
+}
+
+function attachDrag(el, item) {
+  let dragging = false;
+  let pointerId = null;
+  let startX = 0;
+  let startY = 0;
+  let startT = 0;
+
+  el.addEventListener('pointerdown', (e) => {
+    if (state.busy || dragging) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    dragging = true;
+    pointerId = e.pointerId;
+    startX = e.clientX;
+    startY = e.clientY;
+    startT = performance.now();
+    try {
+      el.setPointerCapture(pointerId);
+    } catch {
+      /* noop */
+    }
+    el.classList.add('dragging');
+  });
+
+  el.addEventListener('pointermove', (e) => {
+    if (!dragging || e.pointerId !== pointerId) return;
+    const dx = e.clientX - startX;
+    const dy = e.clientY - startY;
+    const rot = Math.max(-18, Math.min(18, dx / 18));
+    el.style.setProperty('--x', `${dx}px`);
+    el.style.setProperty('--y', `${dy * 0.35}px`);
+    el.style.setProperty('--r', `${rot}deg`);
+    const like = el.querySelector('.stamp.like');
+    const nope = el.querySelector('.stamp.nope');
+    if (like) like.style.opacity = String(Math.max(0, Math.min(1, dx / 100)));
+    if (nope) nope.style.opacity = String(Math.max(0, Math.min(1, -dx / 100)));
+  });
+
+  const finishDrag = (e) => {
+    if (!dragging || e.pointerId !== pointerId) return;
+    dragging = false;
+    try {
+      el.releasePointerCapture(pointerId);
+    } catch {
+      /* noop */
+    }
+    const dx = e.clientX - startX;
+    const dt = Math.max(1, performance.now() - startT);
+    const velocity = Math.abs(dx) / dt;
+    if (dx > 80 || (dx > 40 && velocity > 0.55)) {
+      commitSwipe('like');
+    } else if (dx < -80 || (dx < -40 && velocity > 0.55)) {
+      commitSwipe('pass');
+    } else {
+      resetCardTransform(el);
+    }
+  };
+  el.addEventListener('pointerup', finishDrag);
+  el.addEventListener('pointercancel', (e) => {
+    if (!dragging || e.pointerId !== pointerId) return;
+    dragging = false;
+    resetCardTransform(el);
+  });
+}
+
+async function renderStack() {
+  const stack = $('card-stack');
+  const empty = $('empty-state');
+  const actionBar = $('action-bar');
+  if (!stack) return;
+
+  const top = state.deck[0];
+  if (!top) {
+    stack.innerHTML = '';
+    updateDeckCount();
+    updateSharedPill(null);
+    if (empty) empty.classList.remove('hidden');
+    if (actionBar) actionBar.classList.add('hidden');
+    setDeckLoading(false);
+    updateActionButtons();
+    return;
+  }
+
+  if (empty) empty.classList.add('hidden');
+  if (actionBar) actionBar.classList.remove('hidden');
+  updateDeckCount();
+  updateSharedPill(top);
+  setDeckLoading(true, 'Loading profile…');
+  updateActionButtons();
+
+  if (state.deck[1]) {
+    ensureCardImage(state.deck[1]).catch(() => {});
+  }
+
+  try {
+    await ensureCardImage(top);
+  } catch (err) {
+    if (err.code === 'age') {
+      setDeckLoading(false);
+      showScreen('age-gate');
+      return;
+    }
+    if (err.status === 404) {
+      setDeckLoading(false);
+      removeTopLocal();
+      showToast('That profile is no longer available — skipped.');
+      await renderStack();
+      return;
+    }
+    setDeckLoading(false);
+    console.error('Card render failed:', err);
+    showToast(err.message || 'Could not load that profile card.');
+    updateActionButtons();
+    return;
+  }
+
+  stack.innerHTML = '';
+
+  if (state.deck[1] && state.deck[1].blobUrl) {
+    stack.appendChild(buildCardElement(state.deck[1], false));
+  }
+  const topEl = buildCardElement(top, true);
+  stack.appendChild(topEl);
+  attachDrag(topEl, top);
+  setDeckLoading(false);
+  updateActionButtons();
+}
+
+async function postSwipe(targetId, action) {
+  const resp = await apiFetch('/api/swipe', {
+    json: { target_id: String(targetId), action },
+  });
+  let data = {};
+  try {
+    data = await resp.json();
+  } catch {
+    data = {};
+  }
+  if (!resp.ok && !data.error) {
+    const err = new Error(`Could not save that swipe (HTTP ${resp.status}).`);
+    err.status = resp.status;
+    throw err;
+  }
+  return data;
+}
+
+async function commitSwipe(action) {
+  if (state.busy || state.loadingDeck) return;
+  const top = state.deck[0];
+  if (!top) return;
+  state.busy = true;
+  updateActionButtons();
+  hideToastSoon();
+
+  const topEl = document.querySelector('#card-stack .swipe-card.top');
+  let exited = false;
+
+  if (topEl) {
+    topEl.classList.remove('dragging');
+    void topEl.offsetWidth;
+    if (action === 'like') {
+      topEl.style.setProperty('--x', `${window.innerWidth * 0.95 + 260}px`);
+      topEl.style.setProperty('--y', '-24px');
+      topEl.style.setProperty('--r', '22deg');
+      const like = topEl.querySelector('.stamp.like');
+      if (like) like.style.opacity = '1';
+    } else if (action === 'pass') {
+      topEl.style.setProperty('--x', `${-(window.innerWidth * 0.95 + 260)}px`);
+      topEl.style.setProperty('--y', '-24px');
+      topEl.style.setProperty('--r', '-22deg');
+      const nope = topEl.querySelector('.stamp.nope');
+      if (nope) nope.style.opacity = '1';
+    } else {
+      topEl.style.setProperty('--x', '0px');
+      topEl.style.setProperty('--y', `${window.innerHeight * 0.65 + 120}px`);
+      topEl.style.setProperty('--r', '0deg');
+      topEl.style.setProperty('--s', '0.86');
+      topEl.style.opacity = '0';
+    }
+    exited = true;
+  }
+
+  const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const animation = wait(exited && !reduced ? 240 : 0);
+  const swipePromise = postSwipe(top.user_id, action).catch((err) => ({ __networkError: err }));
+
+  const [result] = await Promise.all([swipePromise, animation]);
+
+  if (!result || result.__networkError) {
+    resetCardTransform(topEl);
+    state.busy = false;
+    updateActionButtons();
+    showToast((result && result.__networkError && result.__networkError.message) || 'Could not save that swipe — try again.');
+    return;
+  }
+
+  if (result.ok) {
+    removeTopLocal();
+    if (result.mutual && result.match) {
+      showMatchModal(result);
+    } else {
+      showToast(stripMarkdown(result.message || 'Saved.'));
+    }
+    state.busy = false;
+    await renderStack();
+    return;
+  }
+
+  if (result.code === 'age') {
+    state.busy = false;
+    showScreen('age-gate');
+    return;
+  }
+  if (result.code === 'no_profile') {
+    state.busy = false;
+    showScreen('no-profile');
+    return;
+  }
+  if (['unavailable', 'already_matched', 'blocked', 'self'].includes(result.code)) {
+    removeTopLocal();
+    showToast(stripMarkdown(result.error || 'That profile is no longer available — skipped.'));
+    state.busy = false;
+    await renderStack();
+    return;
+  }
+
+  resetCardTransform(topEl);
+  state.busy = false;
+  updateActionButtons();
+  showToast(stripMarkdown(result.error || 'Could not save that swipe — try again.'));
+}
+
+function hideToastSoon() {
+  /* Leave an existing toast visible until replaced; nothing to do. */
+}
+
+async function openLink(url) {
+  if (!url) return;
+  try {
+    if (state.sdk && state.sdk.commands && state.sdk.commands.openExternalLink) {
+      await state.sdk.commands.openExternalLink({ url });
+      return;
+    }
+  } catch (err) {
+    console.warn('openExternalLink failed; trying window.open.', err);
+  }
+  try {
+    window.open(url, '_blank', 'noopener,noreferrer');
+  } catch {
+    /* noop */
+  }
+}
+
+function makeLinkButton(label, url, primary) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = `btn ${primary ? 'btn-primary' : 'btn-ghost'} link-btn`;
+  btn.textContent = label;
+  btn.addEventListener('click', () => openLink(url));
+  return btn;
+}
+
+function showMatchModal(result) {
+  const match = result.match || {};
+  const name = result.target_name || 'your match';
+  const desc = $('match-desc');
+  desc.textContent = 'You and ';
+  const strong = document.createElement('strong');
+  strong.textContent = name;
+  desc.appendChild(strong);
+  desc.appendChild(document.createTextNode(' liked each other. Your private room is ready.'));
+
+  const links = $('match-links');
+  links.innerHTML = '';
+  if (match.text_url) {
+    links.appendChild(makeLinkButton('💬 Open private chat', match.text_url, true));
+  }
+  if (match.voice_url) {
+    links.appendChild(makeLinkButton('🎥 Open voice / cam room', match.voice_url, false));
+  }
+
+  const note = $('match-note');
+  if (!match.text_url) {
+    note.textContent = "⚠️ The private rooms couldn't be opened automatically — an admin should check SparkCord's Manage Channels permission.";
+    note.classList.remove('hidden');
+  } else if (!match.voice_url) {
+    note.textContent = '🎥 The text room is open, but the voice/cam room needs an admin to grant SparkCord Connect, Speak, Stream, and Use Activities.';
+    note.classList.remove('hidden');
+  } else {
+    note.classList.add('hidden');
+    note.textContent = '';
+  }
+
+  $('match-modal').classList.remove('hidden');
+}
+
+async function loadDeck() {
+  if (state.loadingDeck) return;
+  state.loadingDeck = true;
+  updateActionButtons();
+  setDeckLoading(true, 'Shuffling the deck…');
+  const empty = $('empty-state');
+  if (empty) empty.classList.add('hidden');
+  try {
+    const data = await apiJson('/api/deck');
+    replaceDeck(data.deck || []);
+    if (data.preferred_gender && state.me) state.me.preferred_gender = data.preferred_gender;
+    updatePrefHint();
+    setDeckLoading(false);
+    await renderStack();
+  } catch (err) {
+    setDeckLoading(false);
+    if (err.code === 'age') {
+      showScreen('age-gate');
+      return;
+    }
+    if (err.code === 'no_profile') {
+      showScreen('no-profile');
+      return;
+    }
+    console.error('Deck load failed:', err);
+    showToast(err.message || 'Could not load the deck.');
+    replaceDeck([]);
+    await renderStack();
+  } finally {
+    state.loadingDeck = false;
+    updateActionButtons();
+  }
+}
+
+function showPrefError(message) {
+  const el = $('pref-error');
+  if (!el) return;
+  if (!message) {
+    el.classList.add('hidden');
+    el.textContent = '';
+    return;
+  }
+  el.textContent = message;
+  el.classList.remove('hidden');
+}
+
+function renderPrefs() {
+  const me = state.me;
+  if (!me) return;
+  const status = $('pref-status');
+  if (me.is_premium) {
+    status.textContent = me.premium_label || 'SparkCord+ active';
+    status.classList.remove('is-free');
+  } else {
+    status.textContent = 'Free plan · Everyone filter unlocked';
+    status.classList.add('is-free');
+  }
+
+  const wrap = $('pref-options');
+  wrap.innerHTML = '';
+  const options = me.gender_options || [];
+  for (const opt of options) {
+    const locked = !!opt.premium && !me.is_premium;
+    const label = document.createElement('label');
+    label.className = 'pref-option';
+    if (opt.value === state.prefSelection) label.classList.add('selected');
+    if (locked) label.classList.add('locked');
+
+    const input = document.createElement('input');
+    input.type = 'radio';
+    input.name = 'pref';
+    input.value = opt.value;
+    input.checked = opt.value === state.prefSelection;
+    input.disabled = locked;
+    input.addEventListener('change', () => {
+      if (!input.checked) return;
+      state.prefSelection = opt.value;
+      for (const el of wrap.querySelectorAll('.pref-option')) el.classList.remove('selected');
+      label.classList.add('selected');
+      showPrefError('');
+    });
+
+    const text = document.createElement('span');
+    text.className = 'pref-text';
+    text.textContent = opt.label;
+
+    const tag = document.createElement('span');
+    tag.className = 'pref-tag';
+    tag.textContent = locked ? '🔒 SparkCord+' : (opt.premium ? 'SparkCord+' : 'Free');
+
+    label.append(input, text, tag);
+    if (locked) {
+      label.addEventListener('click', (e) => {
+        e.preventDefault();
+        showPrefError(
+          'Gender filters are a SparkCord+ feature. Upgrade in Discord with /upgrade to unlock Women, Men, and Non-binary filters.'
+        );
+      });
+    }
+    wrap.appendChild(label);
+  }
+}
+
+function openPrefs() {
+  if (!state.me) return;
+  state.prefSelection = state.me.preferred_gender || 'everyone';
+  renderPrefs();
+  showPrefError('');
+  $('prefs-modal').classList.remove('hidden');
+}
+
+function closeModal(id) {
+  const el = $(id);
+  if (el) el.classList.add('hidden');
+}
+
+async function savePrefs() {
+  if (!state.prefSelection) return;
+  const btn = $('prefs-save');
+  btn.disabled = true;
+  showPrefError('');
+  try {
+    const data = await apiJson('/api/preferences', {
+      json: { preferred_gender: state.prefSelection },
+    });
+    if (state.me) state.me.preferred_gender = data.preferred_gender;
+    closeModal('prefs-modal');
+    updatePrefHint();
+    showToast(data.message || `Deck preference saved: ${data.label}.`);
+    await loadDeck();
+  } catch (err) {
+    if (err.code === 'age') {
+      closeModal('prefs-modal');
+      showScreen('age-gate');
+      return;
+    }
+    if (err.code === 'no_profile') {
+      closeModal('prefs-modal');
+      showScreen('no-profile');
+      return;
+    }
+    showPrefError(err.message || 'Could not save that preference.');
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function wireEvents() {
+  $('error-retry').addEventListener('click', () => boot());
+
+  $('age-confirm').addEventListener('click', async () => {
+    const confirmBtn = $('age-confirm');
+    const declineBtn = $('age-decline');
+    confirmBtn.disabled = true;
+    declineBtn.disabled = true;
+    try {
+      await apiJson('/api/age', { json: { confirm: true } });
+      const me = await apiJson('/api/me');
+      state.me = me;
+      if (!me.age_verified) throw new Error('Age confirmation was not saved.');
+      if (me.has_profile) {
+        showScreen('deck-screen');
+        updatePrefHint();
+        await loadDeck();
+      } else {
+        showScreen('no-profile');
+      }
+    } catch (err) {
+      showToast(err.message || 'Could not save confirmation — try again.');
+    } finally {
+      confirmBtn.disabled = false;
+      declineBtn.disabled = false;
+    }
+  });
+
+  $('age-decline').addEventListener('click', () => showScreen('blocked'));
+
+  $('no-profile-refresh').addEventListener('click', async () => {
+    try {
+      const me = await apiJson('/api/me');
+      state.me = me;
+      if (me.age_verified && me.has_profile) {
+        showScreen('deck-screen');
+        updatePrefHint();
+        await loadDeck();
+      } else if (!me.age_verified) {
+        showScreen('age-gate');
+      } else {
+        showToast('Still no profile yet — run /match in Discord to build your card.');
+      }
+    } catch (err) {
+      showToast(err.message || 'Could not refresh your profile.');
+    }
+  });
+
+  for (const id of ['btn-refresh', 'empty-refresh']) {
+    $(id).addEventListener('click', async () => {
+      if (state.loadingDeck) return;
+      await loadDeck();
+    });
+  }
+  for (const id of ['btn-prefs', 'empty-prefs']) {
+    $(id).addEventListener('click', () => openPrefs());
+  }
+
+  $('btn-like').addEventListener('click', () => commitSwipe('like'));
+  $('btn-pass').addEventListener('click', () => commitSwipe('pass'));
+  $('btn-block').addEventListener('click', () => {
+    const top = state.deck[0];
+    if (!top || state.busy) return;
+    $('block-desc').textContent = `You and ${top.display_name || 'this member'} won’t see each other in the Spark Deck or matches again.`;
+    $('block-modal').classList.remove('hidden');
+  });
+  $('block-cancel').addEventListener('click', () => closeModal('block-modal'));
+  $('block-confirm').addEventListener('click', () => {
+    closeModal('block-modal');
+    commitSwipe('block');
+  });
+
+  $('prefs-close').addEventListener('click', () => closeModal('prefs-modal'));
+  $('prefs-cancel').addEventListener('click', () => closeModal('prefs-modal'));
+  $('prefs-save').addEventListener('click', () => savePrefs());
+  $('match-close').addEventListener('click', () => closeModal('match-modal'));
+
+  for (const id of ['prefs-modal', 'block-modal', 'match-modal']) {
+    $(id).addEventListener('click', (e) => {
+      if (e.target === $(id)) closeModal(id);
+    });
+  }
+}
+
+wireEvents();
+boot();
