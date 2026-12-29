@@ -13,6 +13,17 @@ const state = {
   loadingDeck: false,
   prefSelection: null,
   toastTimer: null,
+  chats: [],
+  chatsLoaded: false,
+  chatListLoading: false,
+  chatMessagesLoading: false,
+  chatPanelOpen: false,
+  activeChatId: null,
+  activeChatHandle: '',
+  activeChatMessages: [],
+  activeChatLastId: 0,
+  chatPollStarted: false,
+  chatSending: false,
 };
 
 const audioPlayer = {
@@ -261,6 +272,8 @@ async function refreshMe() {
   showScreen('deck-screen');
   updatePrefHint();
   await loadDeck();
+  loadChats({ silent: true });
+  startChatPolling();
   return true;
 }
 
@@ -900,36 +913,414 @@ function makeLinkButton(label, url, primary) {
   return btn;
 }
 
+function formatChatTime(value) {
+  if (!value) return '';
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  const now = new Date();
+  if (date.toDateString() === now.toDateString()) {
+    return date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  }
+  return date.toLocaleDateString([], { month: 'short', day: 'numeric' });
+}
+
+function updateChatBadge() {
+  const badge = $('chat-badge');
+  if (!badge) return;
+  const total = state.chats.reduce((sum, chat) => sum + (Number(chat.unread) || 0), 0);
+  if (total > 0) {
+    badge.textContent = total > 99 ? '99+' : String(total);
+    badge.classList.remove('hidden');
+  } else {
+    badge.textContent = '';
+    badge.classList.add('hidden');
+  }
+}
+
+function updateChatThreadHeader() {
+  const title = $('chat-thread-title');
+  const input = $('chat-input');
+  const handle = state.activeChatHandle || 'MATCH';
+  if (title) title.textContent = `@${handle}`;
+  if (input) input.placeholder = `Message @${handle}…`;
+}
+
+function renderChatList() {
+  const list = $('chat-list');
+  const empty = $('chat-empty');
+  if (!list) return;
+  list.innerHTML = '';
+  if (!state.chats.length) {
+    if (empty) empty.classList.remove('hidden');
+    return;
+  }
+  if (empty) empty.classList.add('hidden');
+  for (const chat of state.chats) {
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.className = 'chat-item';
+    item.dataset.chatId = chat.chat_id;
+    const main = document.createElement('div');
+    main.className = 'chat-item-main';
+    const handle = document.createElement('div');
+    handle.className = 'chat-item-handle';
+    handle.textContent = `@${chat.handle || 'MEMBER'}`;
+    const preview = document.createElement('div');
+    preview.className = 'chat-item-preview';
+    const last = chat.last_message;
+    let previewText = 'Say hi — you matched!';
+    if (last && last.text) {
+      const oneLine = String(last.text).replace(/\s+/g, ' ').trim();
+      previewText = `${last.from_me ? 'You: ' : ''}${oneLine}`;
+    }
+    preview.textContent = previewText;
+    main.append(handle, preview);
+    const meta = document.createElement('div');
+    meta.className = 'chat-item-meta';
+    const time = document.createElement('span');
+    time.className = 'chat-item-time';
+    time.textContent = formatChatTime((last && last.ts) || chat.matched_at);
+    meta.appendChild(time);
+    const unread = Number(chat.unread) || 0;
+    if (unread > 0) {
+      const badge = document.createElement('span');
+      badge.className = 'chat-item-unread';
+      badge.textContent = unread > 99 ? '99+' : String(unread);
+      meta.appendChild(badge);
+    }
+    item.append(main, meta);
+    item.addEventListener('click', () => openChatThread(chat.chat_id));
+    list.appendChild(item);
+  }
+}
+
+async function loadChats({ silent = false } = {}) {
+  if (state.chatListLoading) return null;
+  state.chatListLoading = true;
+  try {
+    const data = await apiJson('/api/chats');
+    state.chats = Array.isArray(data.chats) ? data.chats : [];
+    state.chatsLoaded = true;
+    if (state.activeChatId) {
+      const active = state.chats.find((chat) => chat.chat_id === state.activeChatId);
+      if (active) {
+        state.activeChatHandle = active.handle || state.activeChatHandle;
+        updateChatThreadHeader();
+      } else if (state.chatPanelOpen) {
+        state.activeChatId = null;
+        state.activeChatHandle = '';
+        state.activeChatMessages = [];
+        state.activeChatLastId = 0;
+        $('chat-panel').classList.remove('thread-open');
+        $('chat-thread-view').classList.add('hidden');
+        $('chat-list-view').classList.remove('hidden');
+        showToast('That chat is no longer available.');
+      }
+    }
+    if (state.chatPanelOpen && !state.activeChatId) renderChatList();
+    updateChatBadge();
+    return data;
+  } catch (err) {
+    if (err.code === 'age') {
+      closeChatPanel();
+      showScreen('age-gate');
+    } else if (!silent) {
+      showToast(err.message || 'Could not load chats.');
+    }
+    return null;
+  } finally {
+    state.chatListLoading = false;
+  }
+}
+
+function showChatError(message) {
+  const el = $('chat-error');
+  if (!el) return;
+  if (!message) {
+    el.classList.add('hidden');
+    el.textContent = '';
+    return;
+  }
+  el.textContent = message;
+  el.classList.remove('hidden');
+}
+
+function scrollChatToBottom() {
+  const box = $('chat-messages');
+  if (!box) return;
+  box.scrollTop = box.scrollHeight;
+}
+
+function buildChatMessageEl(message) {
+  const wrap = document.createElement('div');
+  wrap.className = `chat-msg ${message.from_me ? 'me' : 'them'}`;
+  if (!message.from_me) {
+    const who = document.createElement('div');
+    who.className = 'chat-msg-who';
+    who.textContent = `@${state.activeChatHandle || 'MATCH'}`;
+    wrap.appendChild(who);
+  }
+  const bubble = document.createElement('div');
+  bubble.className = 'chat-bubble';
+  bubble.textContent = String(message.text || '');
+  wrap.appendChild(bubble);
+  const time = document.createElement('div');
+  time.className = 'chat-msg-time';
+  time.textContent = formatChatTime(message.ts);
+  wrap.appendChild(time);
+  return wrap;
+}
+
+function renderChatEmptyHint() {
+  const box = $('chat-messages');
+  if (!box || box.querySelector('.chat-msg') || box.querySelector('.chat-empty-inline')) return;
+  const hint = document.createElement('div');
+  hint.className = 'chat-empty-inline';
+  hint.textContent = `You matched with @${state.activeChatHandle || 'MATCH'}. Say hi — your Discord usernames stay hidden.`;
+  box.appendChild(hint);
+}
+
+function appendChatMessages(incoming) {
+  const box = $('chat-messages');
+  if (!box) return;
+  const seen = new Set(state.activeChatMessages.map((msg) => Number(msg.id) || 0));
+  let appended = false;
+  const placeholder = box.querySelector('.chat-empty-inline');
+  if (placeholder && Array.isArray(incoming) && incoming.length) placeholder.remove();
+  for (const message of incoming || []) {
+    const id = Number(message && message.id) || 0;
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    state.activeChatMessages.push(message);
+    if (id > state.activeChatLastId) state.activeChatLastId = id;
+    box.appendChild(buildChatMessageEl(message));
+    appended = true;
+  }
+  if (appended) {
+    box.querySelectorAll('.chat-empty-inline').forEach((el) => el.remove());
+    scrollChatToBottom();
+  } else {
+    renderChatEmptyHint();
+  }
+}
+
+async function loadChatMessages({ initial = false, silent = false } = {}) {
+  if (!state.activeChatId) return;
+  if (state.chatMessagesLoading) return;
+  const chatId = state.activeChatId;
+  state.chatMessagesLoading = true;
+  try {
+    const query = !initial && state.activeChatLastId > 0
+      ? `?after=${encodeURIComponent(String(state.activeChatLastId))}`
+      : '';
+    const data = await apiJson(`/api/chats/${encodeURIComponent(chatId)}/messages${query}`);
+    if (state.activeChatId !== chatId) return;
+    if (initial) {
+      state.activeChatMessages = [];
+      state.activeChatLastId = 0;
+      const box = $('chat-messages');
+      if (box) box.innerHTML = '';
+    }
+    if (data.chat && data.chat.handle) {
+      state.activeChatHandle = String(data.chat.handle);
+      updateChatThreadHeader();
+    }
+    appendChatMessages(Array.isArray(data.messages) ? data.messages : []);
+    if (Number(data.last_id) > state.activeChatLastId) {
+      state.activeChatLastId = Number(data.last_id);
+    }
+    const chat = state.chats.find((c) => c.chat_id === chatId);
+    if (chat) chat.unread = 0;
+    updateChatBadge();
+    showChatError('');
+  } catch (err) {
+    if (state.activeChatId !== chatId) return;
+    if (err.status === 404 || err.code === 'chat_unavailable') {
+      if (!silent) showToast('That chat is no longer available.');
+      state.activeChatId = null;
+      state.activeChatHandle = '';
+      state.activeChatMessages = [];
+      state.activeChatLastId = 0;
+      $('chat-panel').classList.remove('thread-open');
+      $('chat-thread-view').classList.add('hidden');
+      $('chat-list-view').classList.remove('hidden');
+      renderChatList();
+      loadChats({ silent: true });
+      return;
+    }
+    if (!silent) showChatError(err.message || 'Could not load messages.');
+  } finally {
+    state.chatMessagesLoading = false;
+  }
+}
+
+async function openChatThread(chatId) {
+  if (!chatId) return;
+  if (!state.chatsLoaded || !state.chats.some((chat) => chat.chat_id === chatId)) {
+    await loadChats({ silent: true });
+  }
+  const chat = state.chats.find((item) => item.chat_id === chatId);
+  if (!chat) {
+    showToast('That chat is no longer available.');
+    showChatList();
+    return;
+  }
+  state.chatPanelOpen = true;
+  state.activeChatId = chatId;
+  state.activeChatHandle = chat.handle || 'MEMBER';
+  state.activeChatMessages = [];
+  state.activeChatLastId = 0;
+  $('chat-panel').classList.remove('hidden');
+  $('chat-panel').classList.add('thread-open');
+  $('chat-list-view').classList.add('hidden');
+  $('chat-thread-view').classList.remove('hidden');
+  updateChatThreadHeader();
+  showChatError('');
+  const box = $('chat-messages');
+  if (box) {
+    box.innerHTML = '';
+    const loading = document.createElement('div');
+    loading.className = 'chat-empty-inline';
+    loading.textContent = 'Loading messages…';
+    box.appendChild(loading);
+  }
+  await loadChatMessages({ initial: true });
+}
+
+function showChatList() {
+  state.activeChatId = null;
+  state.activeChatHandle = '';
+  state.activeChatMessages = [];
+  state.activeChatLastId = 0;
+  $('chat-panel').classList.remove('thread-open');
+  $('chat-thread-view').classList.add('hidden');
+  $('chat-list-view').classList.remove('hidden');
+  showChatError('');
+  renderChatList();
+  loadChats({ silent: true });
+}
+
+async function openChatPanel(chatId = null) {
+  state.chatPanelOpen = true;
+  stopProfileSong();
+  $('chat-panel').classList.remove('hidden');
+  if (chatId) {
+    state.activeChatId = null;
+    $('chat-panel').classList.add('thread-open');
+    $('chat-list-view').classList.add('hidden');
+    $('chat-thread-view').classList.remove('hidden');
+    await loadChats({ silent: true });
+    await openChatThread(chatId);
+    return;
+  }
+  state.activeChatId = null;
+  state.activeChatHandle = '';
+  $('chat-panel').classList.remove('thread-open');
+  $('chat-thread-view').classList.add('hidden');
+  $('chat-list-view').classList.remove('hidden');
+  renderChatList();
+  await loadChats({ silent: false });
+}
+
+function closeChatPanel() {
+  state.chatPanelOpen = false;
+  state.activeChatId = null;
+  state.activeChatHandle = '';
+  state.activeChatMessages = [];
+  state.activeChatLastId = 0;
+  $('chat-panel').classList.add('hidden');
+  $('chat-panel').classList.remove('thread-open');
+  $('chat-thread-view').classList.add('hidden');
+  $('chat-list-view').classList.remove('hidden');
+  maybeAutoplayTop();
+}
+
+function autoResizeChatInput() {
+  const input = $('chat-input');
+  if (!input) return;
+  input.style.height = 'auto';
+  input.style.height = `${Math.min(input.scrollHeight || 40, 120)}px`;
+}
+
+async function sendChatMessage() {
+  if (state.chatSending || !state.activeChatId) return;
+  const input = $('chat-input');
+  const sendBtn = $('chat-send');
+  const text = String(input.value || '').trim();
+  const chatId = state.activeChatId;
+  if (!text) return;
+  state.chatSending = true;
+  if (sendBtn) sendBtn.disabled = true;
+  showChatError('');
+  try {
+    const data = await apiJson(`/api/chats/${encodeURIComponent(chatId)}/messages`, {
+      json: { text },
+    });
+    if (state.activeChatId === chatId && data.message) {
+      input.value = '';
+      autoResizeChatInput();
+      appendChatMessages([data.message]);
+      const chat = state.chats.find((item) => item.chat_id === chatId);
+      if (chat) chat.unread = 0;
+      updateChatBadge();
+    }
+  } catch (err) {
+    showChatError(
+      err.code === 'chat_unavailable' || err.status === 404
+        ? 'This chat is no longer available.'
+        : (err.message || 'Could not send that message.')
+    );
+  } finally {
+    state.chatSending = false;
+    if (sendBtn) sendBtn.disabled = false;
+  }
+}
+
+function startChatPolling() {
+  if (state.chatPollStarted) return;
+  state.chatPollStarted = true;
+  setInterval(() => {
+    if (!state.token || document.hidden) return;
+    loadChats({ silent: true });
+  }, 8000);
+  setInterval(() => {
+    if (!state.token || document.hidden) return;
+    if (!state.chatPanelOpen || !state.activeChatId) return;
+    loadChatMessages({ silent: true });
+  }, 2500);
+}
+
 function showMatchModal(result) {
   const match = result.match || {};
-  const name = result.target_name || 'your match';
+  const handle = String(match.handle || result.target_name || 'your match').replace(/^@+/, '');
   const desc = $('match-desc');
   desc.textContent = 'You and ';
   const strong = document.createElement('strong');
-  strong.textContent = name;
+  strong.textContent = `@${handle}`;
   desc.appendChild(strong);
-  desc.appendChild(document.createTextNode(' liked each other. Your private room is ready.'));
+  desc.appendChild(
+    document.createTextNode(
+      ' liked each other. Chat privately inside SparkCord — your Discord usernames stay hidden.'
+    )
+  );
 
   const links = $('match-links');
   links.innerHTML = '';
-  if (match.text_url) {
-    links.appendChild(makeLinkButton('💬 Open private chat', match.text_url, true));
-  }
-  if (match.voice_url) {
-    links.appendChild(makeLinkButton('🎥 Open voice / cam room', match.voice_url, false));
+  if (match.chat_id) {
+    const openBtn = document.createElement('button');
+    openBtn.type = 'button';
+    openBtn.className = 'btn btn-primary link-btn';
+    openBtn.textContent = '💬 Open private chat';
+    openBtn.addEventListener('click', () => {
+      closeModal('match-modal');
+      openChatPanel(match.chat_id);
+    });
+    links.appendChild(openBtn);
   }
 
   const note = $('match-note');
-  if (!match.text_url) {
-    note.textContent = "⚠️ The private rooms couldn't be opened automatically — an admin should check SparkCord's Manage Channels permission.";
-    note.classList.remove('hidden');
-  } else if (!match.voice_url) {
-    note.textContent = '🎥 The text room is open, but the voice/cam room needs an admin to grant SparkCord Connect, Speak, Stream, and Use Activities.';
-    note.classList.remove('hidden');
-  } else {
-    note.classList.add('hidden');
-    note.textContent = '';
-  }
+  note.textContent = '🔒 Messages stay inside the SparkCord Activity. Only your SparkCord usernames are shown — no Discord group or username is shared.';
+  note.classList.remove('hidden');
 
   $('match-modal').classList.remove('hidden');
 }
@@ -1082,7 +1473,26 @@ async function savePrefs() {
 }
 
 function wireEvents() {
+  updateChatBadge();
   updateAutoplayButton();
+  $('btn-chat').addEventListener('click', () => openChatPanel());
+  $('empty-chats').addEventListener('click', () => openChatPanel());
+  $('chat-back').addEventListener('click', () => closeChatPanel());
+  $('chat-refresh').addEventListener('click', async () => {
+    await loadChats({ silent: false });
+  });
+  $('chat-thread-back').addEventListener('click', () => showChatList());
+  $('chat-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    sendChatMessage();
+  });
+  $('chat-input').addEventListener('input', () => autoResizeChatInput());
+  $('chat-input').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      sendChatMessage();
+    }
+  });
   $('btn-autoplay').addEventListener('click', () => {
     state.autoplaySongs = state.autoplaySongs === false;
     saveAutoplaySetting(state.autoplaySongs);

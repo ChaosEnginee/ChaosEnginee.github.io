@@ -77,6 +77,7 @@
           </div>
         </div>
         <div class="topbar-actions">
+          <button id="btn-chat" class="icon-btn chat-top-btn" title="Private chats" aria-label="Private chats">💬<span id="chat-badge" class="chat-badge hidden">0</span></button>
           <button id="btn-autoplay" class="icon-btn" title="Autoplay profile songs: on" aria-label="Autoplay profile songs: on" aria-pressed="true">🔊</button>
           <button id="btn-prefs" class="icon-btn" title="Deck preferences" aria-label="Deck preferences">⚙️</button>
           <button id="btn-refresh" class="icon-btn" title="Refresh deck" aria-label="Refresh deck">🔄</button>
@@ -98,6 +99,7 @@
           <h2>That’s everyone in your deck right now</h2>
           <p class="muted">Passed profiles come back after 24 hours, and new people appear as soon as they finish a profile and confirm 18+.</p>
           <div class="stack-buttons row">
+            <button id="empty-chats" class="btn btn-ghost">💬 Chats</button>
             <button id="empty-prefs" class="btn btn-ghost">⚙️ Preferences</button>
             <button id="empty-refresh" class="btn btn-primary">🔄 Refresh deck</button>
           </div>
@@ -112,6 +114,44 @@
 
       <div class="deck-footer-note">Swipe left to pass · right to like · 18+ only</div>
     </section>
+
+    <!-- Anonymous match chats -->
+    <div id="chat-panel" class="chat-panel hidden" role="region" aria-label="Private chats">
+      <header class="chat-header">
+        <button id="chat-back" class="icon-btn" title="Back to deck" aria-label="Back to deck">←</button>
+        <div class="chat-head-main">
+          <div id="chat-title" class="chat-title">💬 Private Chats</div>
+          <div class="chat-subtitle">SparkCord usernames only · no Discord group</div>
+        </div>
+        <button id="chat-refresh" class="icon-btn" title="Refresh chats" aria-label="Refresh chats">🔄</button>
+      </header>
+
+      <div id="chat-list-view" class="chat-list-view">
+        <div id="chat-list" class="chat-list"></div>
+        <div id="chat-empty" class="chat-empty hidden">
+          <div class="empty-emoji">💬</div>
+          <h2>No Sparks yet</h2>
+          <p class="muted">When you and someone like each other, your private chat opens here. Only your SparkCord usernames are shown — no Discord group or username is shared.</p>
+        </div>
+      </div>
+
+      <div id="chat-thread-view" class="chat-thread-view hidden">
+        <div class="chat-thread-head">
+          <button id="chat-thread-back" class="icon-btn" title="Back to chats" aria-label="Back to chats">←</button>
+          <div class="chat-thread-meta">
+            <div id="chat-thread-title" class="chat-thread-title">@MATCH</div>
+            <div class="chat-thread-sub">Private chat · Discord usernames stay hidden</div>
+          </div>
+        </div>
+        <div id="chat-messages" class="chat-messages" aria-live="polite"></div>
+        <div id="chat-error" class="inline-error hidden"></div>
+        <form id="chat-form" class="chat-form" autocomplete="off">
+          <textarea id="chat-input" class="chat-input" rows="1" maxlength="1000" placeholder="Write a message…" aria-label="Message"></textarea>
+          <button id="chat-send" type="submit" class="btn btn-primary chat-send">Send</button>
+        </form>
+        <div class="chat-privacy-note">🔒 Only the two of you can read this chat. Never share passwords or personal info.</div>
+      </div>
+    </div>
 
     <!-- Preferences modal -->
     <div id="prefs-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="prefs-title">
@@ -139,7 +179,7 @@
         <h2 id="match-title">It’s a Spark!</h2>
         <p id="match-desc" class="match-desc"></p>
         <div id="match-links" class="match-links"></div>
-        <div id="match-note" class="inline-note hidden"></div>
+        <div id="match-note" class="inline-note"></div>
         <div class="modal-actions center">
           <button id="match-close" class="btn btn-primary">▶️ Keep swiping</button>
         </div>
@@ -159,6 +199,6 @@
     </div>
   </div>
 
-  <script type="module" src="/bundle.js?v=20261229d"></script>
+  <script type="module" src="/bundle.js?v=20261229e"></script>
 </body>
 </html>
