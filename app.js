@@ -198,6 +198,35 @@ function wait(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function timeoutError(message) {
+  const err = new Error(message || 'SparkCord took too long to respond. Check your connection and try again.');
+  err.code = 'timeout';
+  return err;
+}
+
+async function fetchWithTimeout(url, init = {}, timeoutMs = 10000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } catch (err) {
+    if (err && err.name === 'AbortError') throw timeoutError();
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function withTimeout(promise, ms, message) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(timeoutError(message)), ms);
+    Promise.resolve(promise).then(
+      (value) => { clearTimeout(timer); resolve(value); },
+      (err) => { clearTimeout(timer); reject(err); }
+    );
+  });
+}
+
 function sessionStorageKey() {
   return `sparkcord_activity_session_${state.sdk ? state.sdk.instanceId : 'unknown'}`;
 }
@@ -254,11 +283,25 @@ async function establishSession() {
   if (code) body.code = code;
   // GET with a URL-safe payload avoids the Origin header that localtunnel
   // blocks when Discord's proxy forwards browser POST requests.
-  const resp = await fetch(`/api/session?payload=${encodePayload(body)}`, {
-    method: 'GET',
-    headers: { 'bypass-tunnel-reminder': '1' },
-    cache: 'no-store',
-  });
+  const sessionUrl = `/api/session?payload=${encodePayload(body)}`;
+  let resp;
+  let lastErr;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      resp = await fetchWithTimeout(sessionUrl, {
+        method: 'GET',
+        headers: { 'bypass-tunnel-reminder': '1' },
+        cache: 'no-store',
+      }, 9000);
+      break;
+    } catch (err) {
+      lastErr = err;
+      if (attempt === 0) await wait(500);
+    }
+  }
+  if (!resp) {
+    throw lastErr || timeoutError('Could not start the SparkCord session.');
+  }
   let payload = {};
   try {
     payload = await resp.json();
@@ -298,7 +341,15 @@ async function apiFetch(path, opts = {}, allowRetry = true) {
   } else if (opts.body !== undefined && method !== 'GET' && method !== 'HEAD') {
     init.body = opts.body;
   }
-  const resp = await fetch(url, init);
+  let resp;
+  try {
+    resp = await fetchWithTimeout(url, init, Number(opts.timeoutMs) || 15000);
+  } catch (err) {
+    if (err && err.code === 'timeout') {
+      err.message = 'SparkCord’s Activity API took too long to respond. Check your connection and try again.';
+    }
+    throw err;
+  }
   if (resp.status === 401 && allowRetry && path !== '/api/session') {
     cacheToken(null);
     state.token = null;
@@ -331,11 +382,52 @@ async function startSession() {
   if (!state.token) await establishSession();
 }
 
+let bootSeq = 0;
+
+async function fetchConfigWithRetry() {
+  let lastErr;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const resp = await fetchWithTimeout('/api/config', {
+        cache: 'no-store',
+        headers: { 'bypass-tunnel-reminder': '1' },
+      }, 9000);
+      const cfgText = await resp.text();
+      return { resp, cfgText };
+    } catch (err) {
+      lastErr = err;
+      if (attempt === 0) await wait(450);
+    }
+  }
+  throw lastErr || timeoutError('SparkCord’s Activity API did not respond.');
+}
+
 async function boot() {
+  const seq = ++bootSeq;
   showScreen('loading');
+
+  const slowTimer = setTimeout(() => {
+    if (seq !== bootSeq) return;
+    const status = $('loading-text');
+    if (!status) return;
+    status.textContent = 'Still connecting to SparkCord…';
+    status.classList.remove('swap');
+    void status.offsetWidth;
+    status.classList.add('swap');
+  }, 4200);
+
+  const watchdog = setTimeout(() => {
+    if (seq !== bootSeq) return;
+    bootSeq += 1;
+    showError(
+      'SparkCord is taking too long',
+      'The Activity connection did not finish in time. Check your connection, then tap Try again.'
+    );
+  }, 20000);
+
   try {
-    const cfgResp = await fetch('/api/config', { cache: 'no-store', headers: { 'bypass-tunnel-reminder': '1' } });
-    const cfgText = await cfgResp.text();
+    const { resp: cfgResp, cfgText } = await fetchConfigWithRetry();
+    if (seq !== bootSeq) return;
     try {
       state.cfg = JSON.parse(cfgText);
     } catch {
@@ -371,23 +463,32 @@ async function boot() {
       }
     }
 
-    await state.sdk.ready();
+    await withTimeout(state.sdk.ready(), 9000, 'Discord did not finish connecting the Activity. Close and reopen it, then tap Try again.');
+    if (seq !== bootSeq) return;
     await startSession();
-    await refreshMe();
+    if (seq !== bootSeq) return;
+    await refreshMe(seq);
   } catch (err) {
+    if (seq !== bootSeq) return;
     console.error('SparkCord Activity boot failed:', err);
     if (err.code === 'multi_user' || err.code === 'multi_user_no_oauth') {
       showError('Launch SparkCord privately', err.message);
     } else if (err.code === 'instance_not_found' || err.code === 'session_expired') {
       showError('Activity session expired', err.message || 'Close this Activity and launch it again from Discord.');
+    } else if (err.code === 'timeout' || (err && err.name === 'AbortError')) {
+      showError('SparkCord took too long to load', err.message || 'Check your connection and tap Try again.');
     } else {
       showError('SparkCord couldn’t load', err.message || 'Close this Activity and try again.');
     }
+  } finally {
+    clearTimeout(slowTimer);
+    clearTimeout(watchdog);
   }
 }
 
-async function refreshMe() {
+async function refreshMe(seq = bootSeq) {
   const me = await apiJson('/api/me');
+  if (seq !== bootSeq) return false;
   state.me = me;
   if (!me.age_verified) {
     showScreen('age-gate');
