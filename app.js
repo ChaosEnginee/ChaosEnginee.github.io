@@ -20,7 +20,28 @@ const audioPlayer = {
   url: null,
   userId: null,
   button: null,
+  requestSeq: 0,
 };
+
+function readAutoplaySetting() {
+  try {
+    const raw = window.localStorage.getItem('sparkcord_autoplay_songs');
+    return raw === null ? true : raw === '1';
+  } catch {
+    return true;
+  }
+}
+
+function saveAutoplaySetting(on) {
+  try {
+    window.localStorage.setItem('sparkcord_autoplay_songs', on ? '1' : '0');
+  } catch {
+    /* storage may be unavailable inside embedded frames */
+  }
+}
+
+state.autoplaySongs = readAutoplaySetting();
+state.autoplayBlockedNotified = false;
 
 function showScreen(id) {
   for (const name of SCREENS) {
@@ -244,6 +265,7 @@ async function refreshMe() {
 }
 
 function stopProfileSong() {
+  audioPlayer.requestSeq += 1;
   if (audioPlayer.el) {
     try {
       audioPlayer.el.pause();
@@ -388,30 +410,32 @@ function setSongButtonState(button, playing) {
   button.setAttribute('aria-label', playing ? 'Pause profile song' : 'Play profile song');
 }
 
-async function toggleProfileSong(item, button) {
+function updateAutoplayButton() {
+  const btn = $('btn-autoplay');
+  if (!btn) return;
+  const on = state.autoplaySongs !== false;
+  btn.textContent = on ? '🔊' : '🔇';
+  btn.title = on ? 'Autoplay profile songs: on' : 'Autoplay profile songs: off';
+  btn.setAttribute('aria-label', btn.title);
+  btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+}
+
+async function startProfileSong(item, button, { auto = false } = {}) {
   const song = item && item.song ? item.song : null;
   if (!song || !song.has_audio) return;
-  if (audioPlayer.userId === String(item.user_id) && audioPlayer.el) {
-    if (audioPlayer.el.paused) {
-      try {
-        await audioPlayer.el.play();
-      } catch {
-        showToast('Could not play that song.');
-      }
-    } else {
-      audioPlayer.el.pause();
-    }
-    return;
-  }
   stopProfileSong();
+  const seq = audioPlayer.requestSeq;
   button.disabled = true;
   button.textContent = '…';
+  let objectUrl = null;
   try {
     const resp = await apiFetch(`/api/song/${encodeURIComponent(item.user_id)}`);
+    if (seq !== audioPlayer.requestSeq) return;
     if (!resp.ok) throw new Error('Could not load that song.');
     const blob = await resp.blob();
-    const url = URL.createObjectURL(blob);
-    const audio = new Audio(url);
+    if (seq !== audioPlayer.requestSeq) return;
+    objectUrl = URL.createObjectURL(blob);
+    const audio = new Audio(objectUrl);
     audio.preload = 'auto';
     audio.addEventListener('play', () => {
       if (audioPlayer.el === audio) setSongButtonState(audioPlayer.button, true);
@@ -428,19 +452,61 @@ async function toggleProfileSong(item, button) {
       showToast('Could not play that song.');
     });
     audioPlayer.el = audio;
-    audioPlayer.url = url;
+    audioPlayer.url = objectUrl;
     audioPlayer.userId = String(item.user_id);
     audioPlayer.button = button;
     button.disabled = false;
     await audio.play();
   } catch (err) {
-    if (audioPlayer.userId === String(item.user_id)) stopProfileSong();
-    else {
-      button.disabled = false;
-      button.textContent = '▶';
+    if (objectUrl && audioPlayer.url !== objectUrl) {
+      try {
+        URL.revokeObjectURL(objectUrl);
+      } catch {
+        /* noop */
+      }
     }
-    showToast(err.message || 'Could not play that song.');
+    if (seq !== audioPlayer.requestSeq) return;
+    stopProfileSong();
+    button.disabled = false;
+    button.textContent = '▶';
+    const blockedByPolicy =
+      auto && err && (err.name === 'NotAllowedError' || /not allowed/i.test(String(err.message || '')));
+    if (blockedByPolicy) {
+      if (!state.autoplayBlockedNotified) {
+        state.autoplayBlockedNotified = true;
+        showToast('Browser blocked autoplay — tap ▶ on the card to hear profile songs.', 3600);
+      }
+      return;
+    }
+    showToast((err && err.message) || 'Could not play that song.');
   }
+}
+
+async function toggleProfileSong(item, button) {
+  const song = item && item.song ? item.song : null;
+  if (!song || !song.has_audio) return;
+  if (audioPlayer.userId === String(item.user_id) && audioPlayer.el) {
+    if (audioPlayer.el.paused) {
+      try {
+        await audioPlayer.el.play();
+      } catch {
+        showToast('Could not play that song.');
+      }
+    } else {
+      audioPlayer.el.pause();
+    }
+    return;
+  }
+  await startProfileSong(item, button);
+}
+
+function maybeAutoplayTop() {
+  if (state.autoplaySongs === false) return;
+  const top = state.deck[0];
+  if (!top || !top.song || !top.song.has_audio) return;
+  const button = document.querySelector('#card-stack .swipe-card.top .card-song-btn[data-song-play]');
+  if (!button) return;
+  startProfileSong(top, button, { auto: true });
 }
 
 function buildSongOverlay(item) {
@@ -478,6 +544,8 @@ function buildSongOverlay(item) {
     play.type = 'button';
     play.className = 'card-song-btn';
     play.textContent = '▶';
+    play.dataset.songPlay = '1';
+    play.title = 'Play profile song';
     play.setAttribute('aria-label', 'Play profile song');
     play.addEventListener('pointerdown', (e) => e.stopPropagation());
     play.addEventListener('click', (e) => {
@@ -682,6 +750,7 @@ async function renderStack() {
   attachDrag(topEl, top);
   setDeckLoading(false);
   updateActionButtons();
+  maybeAutoplayTop();
 }
 
 async function postSwipe(targetId, action) {
@@ -1013,6 +1082,17 @@ async function savePrefs() {
 }
 
 function wireEvents() {
+  updateAutoplayButton();
+  $('btn-autoplay').addEventListener('click', () => {
+    state.autoplaySongs = state.autoplaySongs === false;
+    saveAutoplaySetting(state.autoplaySongs);
+    updateAutoplayButton();
+    if (state.autoplaySongs) {
+      maybeAutoplayTop();
+    } else {
+      stopProfileSong();
+    }
+  });
   $('error-retry').addEventListener('click', () => boot());
 
   $('age-confirm').addEventListener('click', async () => {
