@@ -16,6 +16,7 @@ const state = {
   chats: [],
   chatsLoaded: false,
   chatListLoading: false,
+  chatListPromise: null,
   chatMessagesLoading: false,
   chatPanelOpen: false,
   activeChatId: null,
@@ -994,43 +995,53 @@ function renderChatList() {
   }
 }
 
-async function loadChats({ silent = false } = {}) {
-  if (state.chatListLoading) return null;
+function loadChats({ silent = false } = {}) {
+  if (state.chatListPromise) return state.chatListPromise;
   state.chatListLoading = true;
-  try {
-    const data = await apiJson('/api/chats');
-    state.chats = Array.isArray(data.chats) ? data.chats : [];
-    state.chatsLoaded = true;
-    if (state.activeChatId) {
-      const active = state.chats.find((chat) => chat.chat_id === state.activeChatId);
-      if (active) {
-        state.activeChatHandle = active.handle || state.activeChatHandle;
-        updateChatThreadHeader();
-      } else if (state.chatPanelOpen) {
-        state.activeChatId = null;
-        state.activeChatHandle = '';
-        state.activeChatMessages = [];
-        state.activeChatLastId = 0;
-        $('chat-panel').classList.remove('thread-open');
-        $('chat-thread-view').classList.add('hidden');
-        $('chat-list-view').classList.remove('hidden');
-        showToast('That chat is no longer available.');
+  const run = (async () => {
+    try {
+      const data = await apiJson('/api/chats');
+      state.chats = Array.isArray(data.chats) ? data.chats : [];
+      state.chatsLoaded = true;
+      if (state.activeChatId) {
+        const active = state.chats.find((chat) => chat.chat_id === state.activeChatId);
+        if (active) {
+          state.activeChatHandle = active.handle || state.activeChatHandle;
+          updateChatThreadHeader();
+        } else if (state.chatPanelOpen) {
+          state.activeChatId = null;
+          state.activeChatHandle = '';
+          state.activeChatMessages = [];
+          state.activeChatLastId = 0;
+          $('chat-panel').classList.remove('thread-open');
+          $('chat-thread-view').classList.add('hidden');
+          $('chat-list-view').classList.remove('hidden');
+          showToast('That chat is no longer available.');
+        }
       }
+      if (state.chatPanelOpen) {
+        if (!state.activeChatId) renderChatList();
+      }
+      updateChatBadge();
+      return data;
+    } catch (err) {
+      if (err.code === 'age') {
+        closeChatPanel();
+        showScreen('age-gate');
+      } else if (err.code === 'no_profile') {
+        closeChatPanel();
+        showScreen('no-profile');
+      } else if (!silent) {
+        showToast(err.message || 'Could not load chats.');
+      }
+      return null;
+    } finally {
+      state.chatListLoading = false;
+      state.chatListPromise = null;
     }
-    if (state.chatPanelOpen && !state.activeChatId) renderChatList();
-    updateChatBadge();
-    return data;
-  } catch (err) {
-    if (err.code === 'age') {
-      closeChatPanel();
-      showScreen('age-gate');
-    } else if (!silent) {
-      showToast(err.message || 'Could not load chats.');
-    }
-    return null;
-  } finally {
-    state.chatListLoading = false;
-  }
+  })();
+  state.chatListPromise = run;
+  return run;
 }
 
 function showChatError(message) {
@@ -1106,7 +1117,6 @@ function appendChatMessages(incoming) {
 
 async function loadChatMessages({ initial = false, silent = false } = {}) {
   if (!state.activeChatId) return;
-  if (state.chatMessagesLoading) return;
   const chatId = state.activeChatId;
   state.chatMessagesLoading = true;
   try {
@@ -1135,6 +1145,16 @@ async function loadChatMessages({ initial = false, silent = false } = {}) {
     showChatError('');
   } catch (err) {
     if (state.activeChatId !== chatId) return;
+    if (err.code === 'age') {
+      closeChatPanel();
+      showScreen('age-gate');
+      return;
+    }
+    if (err.code === 'no_profile') {
+      closeChatPanel();
+      showScreen('no-profile');
+      return;
+    }
     if (err.status === 404 || err.code === 'chat_unavailable') {
       if (!silent) showToast('That chat is no longer available.');
       state.activeChatId = null;
@@ -1150,7 +1170,7 @@ async function loadChatMessages({ initial = false, silent = false } = {}) {
     }
     if (!silent) showChatError(err.message || 'Could not load messages.');
   } finally {
-    state.chatMessagesLoading = false;
+    if (state.activeChatId === chatId) state.chatMessagesLoading = false;
   }
 }
 
