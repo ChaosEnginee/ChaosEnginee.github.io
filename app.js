@@ -1052,6 +1052,51 @@ function formatChatTime(value) {
   return date.toLocaleDateString([], { month: 'short', day: 'numeric' });
 }
 
+function chatHandleInitial(handle) {
+  const clean = String(handle || '?').replace(/^@+/, '').trim();
+  return (clean.slice(0, 1) || '?').toUpperCase();
+}
+
+function applyChatAvatarHue(el, handle) {
+  if (!el) return;
+  const text = String(handle || '').replace(/^@+/, '').toUpperCase();
+  let hash = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    hash = ((hash * 31) + text.charCodeAt(i)) >>> 0;
+  }
+  const hueA = hash % 360;
+  const hueB = (hueA + 52) % 360;
+  el.style.setProperty('--avatar-hue-a', String(hueA));
+  el.style.setProperty('--avatar-hue-b', String(hueB));
+}
+
+function chatDateValue(value) {
+  if (!value) return null;
+  const date = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+function chatDayKey(value) {
+  const date = chatDateValue(value);
+  if (!date) return '';
+  return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+}
+
+function formatChatDayLabel(value) {
+  const date = chatDateValue(value);
+  if (!date) return '';
+  const now = new Date();
+  if (chatDayKey(date) === chatDayKey(now)) return 'Today';
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  if (chatDayKey(date) === chatDayKey(yesterday)) return 'Yesterday';
+  return date.toLocaleDateString([], {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    year: date.getFullYear() === now.getFullYear() ? undefined : 'numeric',
+  });
+}
+
 function updateChatBadge() {
   const badge = $('chat-badge');
   if (!badge) return;
@@ -1068,9 +1113,14 @@ function updateChatBadge() {
 function updateChatThreadHeader() {
   const title = $('chat-thread-title');
   const input = $('chat-input');
+  const avatar = $('chat-thread-avatar');
   const handle = state.activeChatHandle || 'MATCH';
   if (title) title.textContent = `@${handle}`;
   if (input) input.placeholder = `Message @${handle}…`;
+  if (avatar) {
+    avatar.textContent = chatHandleInitial(handle);
+    applyChatAvatarHue(avatar, handle);
+  }
 }
 
 function renderChatList() {
@@ -1084,15 +1134,39 @@ function renderChatList() {
   }
   if (empty) empty.classList.add('hidden');
   for (const chat of state.chats) {
+    const chatHandle = chat.handle || 'MEMBER';
+    const unread = Number(chat.unread) || 0;
     const item = document.createElement('button');
     item.type = 'button';
     item.className = 'chat-item';
+    if (state.activeChatId === chat.chat_id) item.classList.add('active');
+    if (unread > 0) item.classList.add('unread');
     item.dataset.chatId = chat.chat_id;
+
+    const avatar = document.createElement('div');
+    avatar.className = 'chat-avatar';
+    avatar.setAttribute('aria-hidden', 'true');
+    avatar.textContent = chatHandleInitial(chatHandle);
+    applyChatAvatarHue(avatar, chatHandle);
+
     const main = document.createElement('div');
     main.className = 'chat-item-main';
+
+    const top = document.createElement('div');
+    top.className = 'chat-item-top';
     const handle = document.createElement('div');
     handle.className = 'chat-item-handle';
-    handle.textContent = `@${chat.handle || 'MEMBER'}`;
+    handle.textContent = `@${chatHandle}`;
+    const time = document.createElement('span');
+    time.className = 'chat-item-time';
+    const stamp = (chat.last_message && chat.last_message.ts) || chat.matched_at;
+    time.textContent = formatChatTime(stamp);
+    const stampDate = chatDateValue(stamp);
+    if (stampDate) time.title = stampDate.toLocaleString();
+    top.append(handle, time);
+
+    const bottom = document.createElement('div');
+    bottom.className = 'chat-item-bottom';
     const preview = document.createElement('div');
     preview.className = 'chat-item-preview';
     const last = chat.last_message;
@@ -1102,21 +1176,17 @@ function renderChatList() {
       previewText = `${last.from_me ? 'You: ' : ''}${oneLine}`;
     }
     preview.textContent = previewText;
-    main.append(handle, preview);
-    const meta = document.createElement('div');
-    meta.className = 'chat-item-meta';
-    const time = document.createElement('span');
-    time.className = 'chat-item-time';
-    time.textContent = formatChatTime((last && last.ts) || chat.matched_at);
-    meta.appendChild(time);
-    const unread = Number(chat.unread) || 0;
+    bottom.appendChild(preview);
     if (unread > 0) {
       const badge = document.createElement('span');
       badge.className = 'chat-item-unread';
       badge.textContent = unread > 99 ? '99+' : String(unread);
-      meta.appendChild(badge);
+      badge.setAttribute('aria-label', `${unread} unread messages`);
+      bottom.appendChild(badge);
     }
-    item.append(main, meta);
+
+    main.append(top, bottom);
+    item.append(avatar, main);
     item.addEventListener('click', () => openChatThread(chat.chat_id));
     list.appendChild(item);
   }
@@ -1141,14 +1211,10 @@ function loadChats({ silent = false } = {}) {
           state.activeChatMessages = [];
           state.activeChatLastId = 0;
           $('chat-panel').classList.remove('thread-open');
-          $('chat-thread-view').classList.add('hidden');
-          $('chat-list-view').classList.remove('hidden');
           showToast('That chat is no longer available.');
         }
       }
-      if (state.chatPanelOpen) {
-        if (!state.activeChatId) renderChatList();
-      }
+      if (state.chatPanelOpen) renderChatList();
       updateChatBadge();
       return data;
     } catch (err) {
@@ -1189,33 +1255,111 @@ function scrollChatToBottom() {
   box.scrollTop = box.scrollHeight;
 }
 
-function buildChatMessageEl(message) {
+function buildChatMessageEl(message, { groupStart = true, groupEnd = true } = {}) {
+  const isMe = Boolean(message.from_me);
   const wrap = document.createElement('div');
-  wrap.className = `chat-msg ${message.from_me ? 'me' : 'them'}`;
-  if (!message.from_me) {
+  wrap.className = `chat-msg ${isMe ? 'me' : 'them'}${groupStart ? '' : ' grouped'}${groupEnd ? ' group-end' : ''}`;
+
+  if (!isMe) {
+    if (groupStart) {
+      const avatar = document.createElement('div');
+      avatar.className = 'chat-msg-avatar';
+      avatar.setAttribute('aria-hidden', 'true');
+      avatar.textContent = chatHandleInitial(state.activeChatHandle);
+      applyChatAvatarHue(avatar, state.activeChatHandle);
+      wrap.appendChild(avatar);
+    } else {
+      const spacer = document.createElement('div');
+      spacer.className = 'chat-msg-avatar-spacer';
+      spacer.setAttribute('aria-hidden', 'true');
+      wrap.appendChild(spacer);
+    }
+  }
+
+  const body = document.createElement('div');
+  body.className = 'chat-msg-body';
+
+  if (!isMe && groupStart) {
     const who = document.createElement('div');
     who.className = 'chat-msg-who';
     who.textContent = `@${state.activeChatHandle || 'MATCH'}`;
-    wrap.appendChild(who);
+    body.appendChild(who);
   }
+
   const bubble = document.createElement('div');
   bubble.className = 'chat-bubble';
   bubble.textContent = String(message.text || '');
-  wrap.appendChild(bubble);
+  body.appendChild(bubble);
+
   const time = document.createElement('div');
   time.className = 'chat-msg-time';
   time.textContent = formatChatTime(message.ts);
-  wrap.appendChild(time);
+  const stampDate = chatDateValue(message.ts);
+  if (stampDate) time.title = stampDate.toLocaleString();
+  body.appendChild(time);
+
+  wrap.appendChild(body);
   return wrap;
 }
 
 function renderChatEmptyHint() {
   const box = $('chat-messages');
   if (!box || box.querySelector('.chat-msg') || box.querySelector('.chat-empty-inline')) return;
+  const handle = state.activeChatHandle || 'MATCH';
   const hint = document.createElement('div');
-  hint.className = 'chat-empty-inline';
-  hint.textContent = `You matched with @${state.activeChatHandle || 'MATCH'}. Say hi — your Discord usernames stay hidden.`;
+  hint.className = 'chat-empty-inline chat-welcome';
+
+  const orb = document.createElement('div');
+  orb.className = 'welcome-orb';
+  orb.setAttribute('aria-hidden', 'true');
+  orb.textContent = '💫';
+
+  const title = document.createElement('div');
+  title.className = 'welcome-title';
+  title.textContent = `Say hi to @${handle}`;
+
+  const copy = document.createElement('div');
+  copy.className = 'welcome-copy';
+  copy.textContent = 'You matched! Break the ice with a quick hello — your Discord usernames stay hidden.';
+
+  hint.append(orb, title, copy);
   box.appendChild(hint);
+}
+
+function renderChatMessages() {
+  const box = $('chat-messages');
+  if (!box) return;
+  box.innerHTML = '';
+  const messages = state.activeChatMessages;
+  if (!messages.length) {
+    renderChatEmptyHint();
+    return;
+  }
+  const fragment = document.createDocumentFragment();
+  let prevDayKey = '';
+  let prevSender = '';
+  for (let i = 0; i < messages.length; i += 1) {
+    const message = messages[i];
+    const dayKey = chatDayKey(message.ts);
+    if (dayKey && dayKey !== prevDayKey) {
+      const divider = document.createElement('div');
+      divider.className = 'chat-day-divider';
+      divider.textContent = formatChatDayLabel(message.ts);
+      fragment.appendChild(divider);
+      prevDayKey = dayKey;
+      prevSender = '';
+    }
+    const sender = message.from_me ? 'me' : 'them';
+    const next = messages[i + 1];
+    const nextSender = next ? (next.from_me ? 'me' : 'them') : '';
+    const nextSameDay = Boolean(next) && chatDayKey(next.ts) === dayKey;
+    const groupStart = sender !== prevSender;
+    const groupEnd = !next || nextSender !== sender || !nextSameDay;
+    fragment.appendChild(buildChatMessageEl(message, { groupStart, groupEnd }));
+    prevSender = sender;
+  }
+  box.appendChild(fragment);
+  scrollChatToBottom();
 }
 
 function appendChatMessages(incoming) {
@@ -1223,20 +1367,16 @@ function appendChatMessages(incoming) {
   if (!box) return;
   const seen = new Set(state.activeChatMessages.map((msg) => Number(msg.id) || 0));
   let appended = false;
-  const placeholder = box.querySelector('.chat-empty-inline');
-  if (placeholder && Array.isArray(incoming) && incoming.length) placeholder.remove();
   for (const message of incoming || []) {
     const id = Number(message && message.id) || 0;
     if (!id || seen.has(id)) continue;
     seen.add(id);
     state.activeChatMessages.push(message);
     if (id > state.activeChatLastId) state.activeChatLastId = id;
-    box.appendChild(buildChatMessageEl(message));
     appended = true;
   }
   if (appended) {
-    box.querySelectorAll('.chat-empty-inline').forEach((el) => el.remove());
-    scrollChatToBottom();
+    renderChatMessages();
   } else {
     renderChatEmptyHint();
   }
@@ -1289,8 +1429,6 @@ async function loadChatMessages({ initial = false, silent = false } = {}) {
       state.activeChatMessages = [];
       state.activeChatLastId = 0;
       $('chat-panel').classList.remove('thread-open');
-      $('chat-thread-view').classList.add('hidden');
-      $('chat-list-view').classList.remove('hidden');
       renderChatList();
       loadChats({ silent: true });
       return;
@@ -1319,16 +1457,27 @@ async function openChatThread(chatId) {
   state.activeChatLastId = 0;
   $('chat-panel').classList.remove('hidden');
   $('chat-panel').classList.add('thread-open');
-  $('chat-list-view').classList.add('hidden');
-  $('chat-thread-view').classList.remove('hidden');
   updateChatThreadHeader();
   showChatError('');
+  const input = $('chat-input');
+  if (input) {
+    input.value = '';
+    autoResizeChatInput();
+  }
+  renderChatList();
   const box = $('chat-messages');
   if (box) {
     box.innerHTML = '';
     const loading = document.createElement('div');
-    loading.className = 'chat-empty-inline';
-    loading.textContent = 'Loading messages…';
+    loading.className = 'chat-empty-inline chat-welcome';
+    const orb = document.createElement('div');
+    orb.className = 'welcome-orb';
+    orb.setAttribute('aria-hidden', 'true');
+    orb.textContent = '💫';
+    const title = document.createElement('div');
+    title.className = 'welcome-title';
+    title.textContent = 'Opening chat';
+    loading.append(orb, title);
     box.appendChild(loading);
   }
   await loadChatMessages({ initial: true });
@@ -1340,11 +1489,10 @@ function showChatList() {
   state.activeChatMessages = [];
   state.activeChatLastId = 0;
   $('chat-panel').classList.remove('thread-open');
-  $('chat-thread-view').classList.add('hidden');
-  $('chat-list-view').classList.remove('hidden');
   showChatError('');
   renderChatList();
   loadChats({ silent: true });
+  updateChatComposerState();
 }
 
 async function openChatPanel(chatId = null) {
@@ -1354,17 +1502,15 @@ async function openChatPanel(chatId = null) {
   if (chatId) {
     state.activeChatId = null;
     $('chat-panel').classList.add('thread-open');
-    $('chat-list-view').classList.add('hidden');
-    $('chat-thread-view').classList.remove('hidden');
     await loadChats({ silent: true });
     await openChatThread(chatId);
     return;
   }
   state.activeChatId = null;
   state.activeChatHandle = '';
+  state.activeChatMessages = [];
+  state.activeChatLastId = 0;
   $('chat-panel').classList.remove('thread-open');
-  $('chat-thread-view').classList.add('hidden');
-  $('chat-list-view').classList.remove('hidden');
   renderChatList();
   await loadChats({ silent: false });
 }
@@ -1377,38 +1523,63 @@ function closeChatPanel() {
   state.activeChatLastId = 0;
   $('chat-panel').classList.add('hidden');
   $('chat-panel').classList.remove('thread-open');
-  $('chat-thread-view').classList.add('hidden');
-  $('chat-list-view').classList.remove('hidden');
+  const input = $('chat-input');
+  if (input) input.value = '';
+  autoResizeChatInput();
   maybeAutoplayTop();
+}
+
+function updateChatComposerState() {
+  const input = $('chat-input');
+  const sendBtn = $('chat-send');
+  const count = $('chat-char-count');
+  const len = input ? String(input.value || '').length : 0;
+  if (count) {
+    count.textContent = `${len} / 1000`;
+    count.classList.toggle('warn', len >= 900);
+  }
+  if (sendBtn) {
+    sendBtn.disabled = state.chatSending || !input || !String(input.value || '').trim();
+  }
 }
 
 function autoResizeChatInput() {
   const input = $('chat-input');
   if (!input) return;
   input.style.height = 'auto';
-  input.style.height = `${Math.min(input.scrollHeight || 40, 120)}px`;
+  input.style.height = `${Math.min(input.scrollHeight || 42, 124)}px`;
+  updateChatComposerState();
 }
 
 async function sendChatMessage() {
   if (state.chatSending || !state.activeChatId) return;
   const input = $('chat-input');
   const sendBtn = $('chat-send');
-  const text = String(input.value || '').trim();
+  const text = String(input ? input.value || '' : '').trim();
   const chatId = state.activeChatId;
   if (!text) return;
   state.chatSending = true;
-  if (sendBtn) sendBtn.disabled = true;
+  updateChatComposerState();
   showChatError('');
   try {
     const data = await apiJson(`/api/chats/${encodeURIComponent(chatId)}/send`, {
       json: { text },
     });
     if (state.activeChatId === chatId && data.message) {
-      input.value = '';
+      if (input) input.value = '';
       autoResizeChatInput();
       appendChatMessages([data.message]);
       const chat = state.chats.find((item) => item.chat_id === chatId);
-      if (chat) chat.unread = 0;
+      if (chat) {
+        chat.unread = 0;
+        chat.last_message = {
+          text: String(data.message.text || ''),
+          from_me: true,
+          ts: data.message.ts || '',
+        };
+        chat.last_message && (chat.last_message.ts = data.message.ts || chat.last_message.ts);
+      }
+      renderChatList();
       updateChatBadge();
     }
   } catch (err) {
@@ -1419,7 +1590,7 @@ async function sendChatMessage() {
     );
   } finally {
     state.chatSending = false;
-    if (sendBtn) sendBtn.disabled = false;
+    updateChatComposerState();
   }
 }
 
@@ -1626,7 +1797,14 @@ function wireEvents() {
   $('empty-chats').addEventListener('click', () => openChatPanel());
   $('chat-back').addEventListener('click', () => closeChatPanel());
   $('chat-refresh').addEventListener('click', async () => {
-    await loadChats({ silent: false });
+    const btn = $('chat-refresh');
+    if (btn) btn.classList.add('spinning');
+    try {
+      await loadChats({ silent: false });
+      if (state.activeChatId) await loadChatMessages({ silent: true });
+    } finally {
+      if (btn) btn.classList.remove('spinning');
+    }
   });
   $('chat-thread-back').addEventListener('click', () => showChatList());
   $('chat-form').addEventListener('submit', (e) => {

@@ -182,39 +182,81 @@
 
     <!-- Anonymous match chats -->
     <div id="chat-panel" class="chat-panel hidden" role="region" aria-label="Private chats">
-      <header class="chat-header">
-        <button id="chat-back" class="icon-btn" title="Back to deck" aria-label="Back to deck">←</button>
-        <div class="chat-head-main">
-          <div id="chat-title" class="chat-title">💬 Private Chats</div>
-          <div class="chat-subtitle">SparkCord usernames only · no Discord group</div>
-        </div>
-        <button id="chat-refresh" class="icon-btn" title="Refresh chats" aria-label="Refresh chats">🔄</button>
-      </header>
-
-      <div id="chat-list-view" class="chat-list-view">
-        <div id="chat-list" class="chat-list"></div>
-        <div id="chat-empty" class="chat-empty hidden">
-          <div class="empty-emoji">💬</div>
-          <h2>No Sparks yet</h2>
-          <p class="muted">When you and someone like each other, your private chat opens here. Only your SparkCord usernames are shown — no Discord group or username is shared.</p>
-        </div>
+      <div class="chat-ambient" aria-hidden="true">
+        <span class="chat-glow chat-glow-a"></span>
+        <span class="chat-glow chat-glow-b"></span>
+        <span class="chat-glow chat-glow-c"></span>
       </div>
+      <div class="chat-shell">
+        <aside class="chat-sidebar" aria-label="Conversations">
+          <header class="chat-header">
+            <button id="chat-back" class="icon-btn chat-back-btn" title="Back to deck" aria-label="Back to deck">←</button>
+            <div class="chat-head-main">
+              <div class="chat-eyebrow">SPARKCORD · PRIVATE</div>
+              <div id="chat-title" class="chat-title">Messages</div>
+              <div class="chat-subtitle">Anonymous chats · handles only</div>
+            </div>
+            <button id="chat-refresh" class="icon-btn chat-refresh-btn" title="Refresh chats" aria-label="Refresh chats"><span class="refresh-glyph" aria-hidden="true">↻</span></button>
+          </header>
 
-      <div id="chat-thread-view" class="chat-thread-view hidden">
-        <div class="chat-thread-head">
-          <button id="chat-thread-back" class="icon-btn" title="Back to chats" aria-label="Back to chats">←</button>
-          <div class="chat-thread-meta">
-            <div id="chat-thread-title" class="chat-thread-title">@MATCH</div>
-            <div class="chat-thread-sub">Private chat · Discord usernames stay hidden</div>
+          <div class="chat-privacy-strip"><span class="privacy-strip-icon" aria-hidden="true">🔒</span><span>No Discord usernames or groups — just your SparkCord handles.</span></div>
+
+          <div id="chat-list-view" class="chat-list-view">
+            <div id="chat-list" class="chat-list"></div>
+            <div id="chat-empty" class="chat-empty hidden">
+              <div class="empty-emoji">💬</div>
+              <h2>No Sparks yet</h2>
+              <p class="muted">When you and someone like each other, your private chat opens here. Only your SparkCord usernames are shown — no Discord group or username is shared.</p>
+            </div>
           </div>
-        </div>
-        <div id="chat-messages" class="chat-messages" aria-live="polite"></div>
-        <div id="chat-error" class="inline-error hidden"></div>
-        <form id="chat-form" class="chat-form" autocomplete="off">
-          <textarea id="chat-input" class="chat-input" rows="1" maxlength="1000" placeholder="Write a message…" aria-label="Message"></textarea>
-          <button id="chat-send" type="submit" class="btn btn-primary chat-send">Send</button>
-        </form>
-        <div class="chat-privacy-note">🔒 Only the two of you can read this chat. Never share passwords or personal info.</div>
+        </aside>
+
+        <section id="chat-thread-view" class="chat-thread-view" aria-label="Conversation">
+          <div id="chat-thread-placeholder" class="chat-thread-placeholder">
+            <div class="chat-placeholder-art" aria-hidden="true">
+              <span class="placeholder-ring ring-one"></span>
+              <span class="placeholder-ring ring-two"></span>
+              <span class="placeholder-orb">💬</span>
+            </div>
+            <div class="chat-placeholder-eyebrow">SPARKCORD CHATS</div>
+            <h3>Your next spark starts with hello</h3>
+            <p>Pick a conversation to pick up where you left off, or like someone new in the Spark Deck to open a private chat.</p>
+            <div class="chat-feature-chips">
+              <span>🔒 Private</span>
+              <span>🎭 Anonymous handles</span>
+              <span>💘 Mutual matches only</span>
+            </div>
+          </div>
+
+          <div id="chat-thread-active" class="chat-thread-active">
+            <div class="chat-thread-head">
+              <button id="chat-thread-back" class="icon-btn chat-thread-back" title="Back to chats" aria-label="Back to chats">←</button>
+              <div id="chat-thread-avatar" class="chat-avatar chat-thread-avatar" aria-hidden="true">?</div>
+              <div class="chat-thread-meta">
+                <div id="chat-thread-title" class="chat-thread-title">@MATCH</div>
+                <div class="chat-thread-sub"><span class="chat-lock-dot" aria-hidden="true">🔒</span> Private &amp; anonymous · Discord identities stay hidden</div>
+              </div>
+              <div class="chat-thread-lock" aria-label="Private conversation">Private</div>
+            </div>
+
+            <div id="chat-messages" class="chat-messages" aria-live="polite"></div>
+            <div id="chat-error" class="inline-error hidden"></div>
+
+            <div class="chat-composer-wrap">
+              <form id="chat-form" class="chat-form" autocomplete="off">
+                <textarea id="chat-input" class="chat-input" rows="1" maxlength="1000" placeholder="Write a message…" aria-label="Message"></textarea>
+                <button id="chat-send" type="submit" class="chat-send" aria-label="Send message" title="Send message">
+                  <span class="chat-send-icon" aria-hidden="true">↑</span>
+                  <span class="chat-send-text">Send</span>
+                </button>
+              </form>
+              <div class="chat-composer-meta">
+                <span class="chat-privacy-note">🔒 Only the two of you can read this. Never share passwords or personal info.</span>
+                <span id="chat-char-count" class="chat-char-count" aria-live="polite">0 / 1000</span>
+              </div>
+            </div>
+          </div>
+        </section>
       </div>
     </div>
 
@@ -264,6 +306,6 @@
     </div>
   </div>
 
-  <script type="module" src="/bundle.js?v=20261229h"></script>
+  <script type="module" src="/bundle.js?v=20261229i"></script>
 </body>
 </html>
