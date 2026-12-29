@@ -25,6 +25,10 @@ const state = {
   activeChatLastId: 0,
   chatPollStarted: false,
   chatSending: false,
+  profileModalChatId: null,
+  profileModalSeq: 0,
+  profileCardUrl: null,
+  pendingDeleteChatId: null,
 };
 
 const audioPlayer = {
@@ -33,6 +37,14 @@ const audioPlayer = {
   userId: null,
   button: null,
   requestSeq: 0,
+};
+
+const profileAudio = {
+  el: null,
+  url: null,
+  sourceUrl: null,
+  button: null,
+  reqSeq: 0,
 };
 
 function readAutoplaySetting() {
@@ -1237,12 +1249,16 @@ function renderChatList() {
   for (const chat of state.chats) {
     const chatHandle = chat.handle || 'MEMBER';
     const unread = Number(chat.unread) || 0;
-    const item = document.createElement('button');
-    item.type = 'button';
+    const item = document.createElement('div');
     item.className = 'chat-item';
     if (state.activeChatId === chat.chat_id) item.classList.add('active');
     if (unread > 0) item.classList.add('unread');
     item.dataset.chatId = chat.chat_id;
+
+    const open = document.createElement('button');
+    open.type = 'button';
+    open.className = 'chat-item-open';
+    open.setAttribute('aria-label', `Open chat with @${chatHandle}`);
 
     const avatar = document.createElement('div');
     avatar.className = 'chat-avatar';
@@ -1287,8 +1303,21 @@ function renderChatList() {
     }
 
     main.append(top, bottom);
-    item.append(avatar, main);
-    item.addEventListener('click', () => openChatThread(chat.chat_id));
+    open.append(avatar, main);
+    open.addEventListener('click', () => openChatThread(chat.chat_id));
+
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'chat-item-delete';
+    del.title = `Delete chat with @${chatHandle}`;
+    del.setAttribute('aria-label', `Delete chat with @${chatHandle}`);
+    del.textContent = '🗑';
+    del.addEventListener('click', (e) => {
+      e.stopPropagation();
+      askDeleteChat(chat.chat_id, chatHandle);
+    });
+
+    item.append(open, del);
     list.appendChild(item);
   }
 }
@@ -1307,6 +1336,7 @@ function loadChats({ silent = false } = {}) {
           state.activeChatHandle = active.handle || state.activeChatHandle;
           updateChatThreadHeader();
         } else if (state.chatPanelOpen) {
+          if (state.profileModalChatId === state.activeChatId) closeProfileModal();
           state.activeChatId = null;
           state.activeChatHandle = '';
           state.activeChatMessages = [];
@@ -1585,6 +1615,7 @@ async function openChatThread(chatId) {
 }
 
 function showChatList() {
+  closeProfileModal();
   state.activeChatId = null;
   state.activeChatHandle = '';
   state.activeChatMessages = [];
@@ -1598,6 +1629,7 @@ function showChatList() {
 
 async function openChatPanel(chatId = null) {
   state.chatPanelOpen = true;
+  closeProfileModal();
   stopProfileSong();
   $('chat-panel').classList.remove('hidden');
   if (chatId) {
@@ -1617,6 +1649,7 @@ async function openChatPanel(chatId = null) {
 }
 
 function closeChatPanel() {
+  closeProfileModal();
   state.chatPanelOpen = false;
   state.activeChatId = null;
   state.activeChatHandle = '';
@@ -1891,6 +1924,471 @@ async function savePrefs() {
   }
 }
 
+function makeEl(tag, className, text) {
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  if (text !== undefined && text !== null) el.textContent = text;
+  return el;
+}
+
+function profileText(value) {
+  return String(value === undefined || value === null ? '' : value).trim();
+}
+
+function safeCssColor(value, fallback = '#A855F7') {
+  const text = String(value || '').trim();
+  return /^#[0-9a-fA-F]{3,8}$/.test(text) ? text : fallback;
+}
+
+function stopProfileModalAudio() {
+  profileAudio.reqSeq += 1;
+  if (profileAudio.el) {
+    try {
+      profileAudio.el.pause();
+    } catch {
+      /* noop */
+    }
+  }
+  if (profileAudio.url) {
+    try {
+      URL.revokeObjectURL(profileAudio.url);
+    } catch {
+      /* noop */
+    }
+  }
+  if (profileAudio.button) {
+    profileAudio.button.textContent = '▶';
+    profileAudio.button.disabled = false;
+    profileAudio.button.setAttribute('aria-label', 'Play profile song');
+    profileAudio.button.title = 'Play profile song';
+  }
+  profileAudio.el = null;
+  profileAudio.url = null;
+  profileAudio.sourceUrl = null;
+  profileAudio.button = null;
+}
+
+function clearProfileCardUrl() {
+  if (state.profileCardUrl) {
+    try {
+      URL.revokeObjectURL(state.profileCardUrl);
+    } catch {
+      /* noop */
+    }
+  }
+  state.profileCardUrl = null;
+}
+
+async function toggleProfileModalSong(audioUrl, button) {
+  const url = String(audioUrl || '');
+  if (!url || !url.startsWith('/api/chats/') || !button) return;
+  if (profileAudio.el && profileAudio.sourceUrl === url) {
+    if (profileAudio.el.paused) {
+      try {
+        await profileAudio.el.play();
+      } catch {
+        showToast('Could not play that song.');
+      }
+    } else {
+      profileAudio.el.pause();
+    }
+    return;
+  }
+  stopProfileModalAudio();
+  const reqSeq = profileAudio.reqSeq;
+  button.disabled = true;
+  button.textContent = '…';
+  try {
+    const resp = await apiFetch(url);
+    if (reqSeq !== profileAudio.reqSeq) return;
+    if (!resp.ok) throw new Error('Could not load that song.');
+    const blob = await resp.blob();
+    if (reqSeq !== profileAudio.reqSeq) return;
+    const objectUrl = URL.createObjectURL(blob);
+    const audio = new Audio(objectUrl);
+    audio.preload = 'auto';
+    audio.addEventListener('play', () => {
+      if (profileAudio.el === audio && profileAudio.button) {
+        profileAudio.button.textContent = '❚❚';
+        profileAudio.button.setAttribute('aria-label', 'Pause profile song');
+        profileAudio.button.title = 'Pause profile song';
+      }
+    });
+    audio.addEventListener('pause', () => {
+      if (profileAudio.el === audio && profileAudio.button) {
+        profileAudio.button.textContent = '▶';
+        profileAudio.button.setAttribute('aria-label', 'Play profile song');
+        profileAudio.button.title = 'Play profile song';
+      }
+    });
+    audio.addEventListener('ended', () => {
+      if (profileAudio.el === audio && profileAudio.button) {
+        profileAudio.button.textContent = '▶';
+        profileAudio.button.setAttribute('aria-label', 'Play profile song');
+        profileAudio.button.title = 'Play profile song';
+      }
+    });
+    audio.addEventListener('error', () => {
+      if (profileAudio.el !== audio) return;
+      stopProfileModalAudio();
+      showToast('Could not play that song.');
+    });
+    profileAudio.el = audio;
+    profileAudio.url = objectUrl;
+    profileAudio.sourceUrl = url;
+    profileAudio.button = button;
+    button.disabled = false;
+    button.textContent = '▶';
+    await audio.play();
+  } catch (err) {
+    if (reqSeq !== profileAudio.reqSeq) return;
+    stopProfileModalAudio();
+    button.disabled = false;
+    button.textContent = '▶';
+    button.setAttribute('aria-label', 'Play profile song');
+    button.title = 'Play profile song';
+    showToast((err && err.message) || 'Could not play that song.');
+  }
+}
+
+function closeProfileModal() {
+  state.profileModalSeq += 1;
+  state.profileModalChatId = null;
+  stopProfileModalAudio();
+  clearProfileCardUrl();
+  const modal = $('profile-modal');
+  if (modal) modal.classList.add('hidden');
+  const body = $('profile-modal-body');
+  if (body) body.innerHTML = '';
+}
+
+function renderProfileModalError(message, retry) {
+  const body = $('profile-modal-body');
+  if (!body) return;
+  body.innerHTML = '';
+  const wrap = makeEl('div', 'profile-error');
+  wrap.appendChild(makeEl('div', '', '😵'));
+  wrap.appendChild(makeEl('p', '', message));
+  if (retry) {
+    const retryBtn = makeEl('button', 'btn btn-primary', 'Try again');
+    retryBtn.type = 'button';
+    retryBtn.addEventListener('click', retry);
+    wrap.appendChild(retryBtn);
+  }
+  body.appendChild(wrap);
+}
+
+function buildProfileModalContent(profile, chatId, seq, fallbackHandle) {
+  const body = $('profile-modal-body');
+  if (!body) return;
+  body.innerHTML = '';
+
+  const handle = profileText(profile.handle) || profileText(fallbackHandle) || 'MEMBER';
+  const displayName = profileText(profile.display_name) || handle;
+  const view = makeEl('div', 'profile-view');
+
+  const bg = profile.background && typeof profile.background === 'object' ? profile.background : {};
+  const bgKey = String(bg.key || '');
+  const bgStyle = String(bg.style || '');
+  const colors = (Array.isArray(bg.colors) ? bg.colors : [])
+    .map((c) => safeCssColor(c, ''))
+    .filter(Boolean);
+  const accent = safeCssColor(bg.accent, '#A855F7');
+
+  // Hero identity banner
+  const hero = makeEl('div', 'profile-hero');
+  if (colors.length >= 2) {
+    hero.style.background = `linear-gradient(135deg, ${colors[0]}, ${colors[1]})`;
+  } else {
+    hero.style.background = `linear-gradient(135deg, ${accent}, rgba(255, 79, 154, 0.55))`;
+  }
+  const heroAvatar = makeEl('div', 'chat-avatar profile-hero-avatar', chatHandleInitial(handle));
+  heroAvatar.setAttribute('aria-hidden', 'true');
+  applyChatAvatarHue(heroAvatar, handle);
+  const heroId = makeEl('div', 'profile-hero-id');
+  const nameEl = makeEl('h2', 'profile-name', displayName);
+  nameEl.id = 'profile-modal-title';
+  heroId.appendChild(nameEl);
+  heroId.appendChild(makeEl('div', 'profile-handle', `@${handle}`));
+  const chips = makeEl('div', 'profile-chips');
+  if (profile.is_ai) chips.appendChild(makeEl('span', 'profile-chip ai', '🤖 AI companion'));
+  if (profileText(profile.pronouns)) chips.appendChild(makeEl('span', 'profile-chip', profileText(profile.pronouns)));
+  if (profileText(profile.gender)) chips.appendChild(makeEl('span', 'profile-chip', profileText(profile.gender)));
+  if (chips.childNodes.length) heroId.appendChild(chips);
+  hero.append(heroAvatar, heroId);
+  view.appendChild(hero);
+
+  if (profile.is_ai) {
+    view.appendChild(
+      makeEl('div', 'profile-ai-notice', '🤖 AI companion — automated replies, not a real person.')
+    );
+  }
+
+  // Full profile card image (background included)
+  const cardSection = makeEl('section', 'profile-section');
+  cardSection.appendChild(makeEl('h3', 'profile-section-title', 'Profile card'));
+  const cardFrame = makeEl('div', 'profile-card-frame');
+  const cardLoading = makeEl('div', 'profile-card-loading');
+  cardLoading.append(makeEl('div', 'spinner small'), makeEl('span', '', 'Loading card…'));
+  cardFrame.appendChild(cardLoading);
+  cardSection.appendChild(cardFrame);
+  view.appendChild(cardSection);
+
+  (async () => {
+    try {
+      const resp = await apiFetch(`/api/chats/${encodeURIComponent(chatId)}/card`);
+      if (seq !== state.profileModalSeq) return;
+      if (!resp.ok) throw new Error('Card image unavailable.');
+      const blob = await resp.blob();
+      if (seq !== state.profileModalSeq) return;
+      const objectUrl = URL.createObjectURL(blob);
+      if (seq !== state.profileModalSeq) {
+        URL.revokeObjectURL(objectUrl);
+        return;
+      }
+      clearProfileCardUrl();
+      state.profileCardUrl = objectUrl;
+      const img = document.createElement('img');
+      img.src = objectUrl;
+      img.alt = `@${handle} profile card`;
+      img.draggable = false;
+      cardFrame.innerHTML = '';
+      cardFrame.appendChild(img);
+    } catch {
+      if (seq !== state.profileModalSeq) return;
+      cardFrame.innerHTML = '';
+      cardFrame.appendChild(
+        makeEl('div', 'profile-card-error', 'Couldn’t load the profile card image right now.')
+      );
+    }
+  })();
+
+  // Background details
+  const bgSection = makeEl('section', 'profile-section');
+  bgSection.appendChild(makeEl('h3', 'profile-section-title', 'Background'));
+  const bgCard = makeEl('div', 'profile-bg-card');
+  const swatch = makeEl('div', 'profile-bg-swatch');
+  let bgDesc = 'Stylized background — shown on their profile card above.';
+  if (bgStyle === 'image' || bgKey === 'image') {
+    swatch.classList.add('is-image');
+    swatch.textContent = '🖼️';
+    bgDesc = 'Custom uploaded background — shown on their profile card above.';
+  } else if (colors.length >= 2) {
+    swatch.style.background = `linear-gradient(135deg, ${colors[0]}, ${colors[1]})`;
+    bgDesc = `Colors ${colors[0]} → ${colors[1]} — shown on their profile card above.`;
+  } else if (bgStyle === 'none' || bgKey === 'none') {
+    swatch.classList.add('is-none');
+    swatch.textContent = '∅';
+    bgDesc = 'No background image — accent color only.';
+  } else {
+    swatch.style.background = `linear-gradient(135deg, ${accent}, rgba(255, 255, 255, 0.16))`;
+  }
+  const bgInfo = makeEl('div', 'profile-bg-info');
+  const bgLabel =
+    bgStyle === 'image' || bgKey === 'image'
+      ? '🖼️ Custom image'
+      : profileText(bg.label) || (bgKey ? bgKey : 'Default background');
+  bgInfo.appendChild(makeEl('div', 'profile-bg-label', bgLabel));
+  bgInfo.appendChild(makeEl('div', 'profile-bg-desc', bgDesc));
+  bgCard.append(swatch, bgInfo);
+  bgSection.appendChild(bgCard);
+  view.appendChild(bgSection);
+
+  // Profile song
+  const songSection = makeEl('section', 'profile-section');
+  songSection.appendChild(makeEl('h3', 'profile-section-title', 'Profile song'));
+  const song = profile.song && typeof profile.song === 'object' ? profile.song : null;
+  if (song) {
+    const songCard = makeEl('div', 'profile-song-card');
+    const songIcon = makeEl('div', 'profile-song-icon', '🎵');
+    const songMeta = makeEl('div', 'profile-song-meta');
+    const titleText = profileText(song.title) || 'Profile song';
+    const artistText = profileText(song.artist);
+    const link = profileText(song.link);
+    songMeta.appendChild(makeEl('div', 'profile-song-title', titleText));
+    if (artistText) {
+      songMeta.appendChild(makeEl('div', 'profile-song-artist', artistText));
+    } else if (link) {
+      songMeta.appendChild(makeEl('div', 'profile-song-artist', 'Tap 🔗 to open the song link'));
+    }
+    const songActions = makeEl('div', 'profile-song-actions');
+    if (song.has_audio && profile.song_url) {
+      const play = makeEl('button', 'profile-song-btn', '▶');
+      play.type = 'button';
+      play.title = 'Play profile song';
+      play.setAttribute('aria-label', 'Play profile song');
+      play.addEventListener('click', () => toggleProfileModalSong(profile.song_url, play));
+      songActions.appendChild(play);
+    }
+    if (link) {
+      const linkBtn = makeEl('button', 'profile-song-btn', '🔗');
+      linkBtn.type = 'button';
+      linkBtn.title = 'Open song link';
+      linkBtn.setAttribute('aria-label', 'Open song link');
+      linkBtn.addEventListener('click', () => openLink(link));
+      songActions.appendChild(linkBtn);
+    }
+    songCard.append(songIcon, songMeta, songActions);
+    songSection.appendChild(songCard);
+  } else {
+    songSection.appendChild(makeEl('div', 'profile-song-empty', 'No profile song set.'));
+  }
+  view.appendChild(songSection);
+
+  // Everything else about the profile
+  const aboutSection = makeEl('section', 'profile-section');
+  aboutSection.appendChild(makeEl('h3', 'profile-section-title', 'About'));
+  const bioText = profileText(profile.bio);
+  const bio = makeEl('div', `profile-bio${bioText ? '' : ' muted'}`, bioText || 'No bio yet.');
+  aboutSection.appendChild(bio);
+  const facts = makeEl('div', 'profile-facts');
+  const addFact = (label, value, wide = false) => {
+    const fact = makeEl('div', `profile-fact${wide ? ' wide' : ''}`);
+    fact.appendChild(makeEl('div', 'profile-fact-label', label));
+    fact.appendChild(makeEl('div', 'profile-fact-value', value));
+    facts.appendChild(fact);
+  };
+  addFact('Looking for', profileText(profile.looking_for) || 'Not set yet', true);
+  addFact('Things you love', profileText(profile.things_you_love) || 'Not set yet', true);
+  addFact('Dealbreakers', profileText(profile.dealbreakers) || 'None', true);
+  addFact('Gender', profileText(profile.gender) || 'Not specified');
+  addFact('Pronouns', profileText(profile.pronouns) || 'Not specified');
+  addFact(
+    'Anydcord mode',
+    profile.anycord_mode
+      ? 'On — open to cross-server matches'
+      : 'Off — matches inside this server/hub',
+    true
+  );
+  aboutSection.appendChild(facts);
+  view.appendChild(aboutSection);
+
+  view.appendChild(
+    makeEl(
+      'div',
+      'profile-footnote',
+      `🔒 This is @${handle}’s SparkCord profile. Discord identities stay hidden.`
+    )
+  );
+  body.appendChild(view);
+}
+
+async function openProfileModal(chatId, handle) {
+  if (!chatId) return;
+  stopProfileSong();
+  stopProfileModalAudio();
+  clearProfileCardUrl();
+  state.profileModalSeq += 1;
+  const seq = state.profileModalSeq;
+  state.profileModalChatId = chatId;
+  const modal = $('profile-modal');
+  const body = $('profile-modal-body');
+  if (!modal || !body) return;
+  body.innerHTML = '';
+  const loading = makeEl('div', 'profile-loading');
+  loading.append(makeEl('div', 'spinner small'), makeEl('span', '', 'Loading profile…'));
+  body.appendChild(loading);
+  modal.classList.remove('hidden');
+  try {
+    const data = await apiJson(`/api/chats/${encodeURIComponent(chatId)}/profile`);
+    if (seq !== state.profileModalSeq || state.profileModalChatId !== chatId) return;
+    buildProfileModalContent(data.profile || {}, chatId, seq, handle);
+  } catch (err) {
+    if (seq !== state.profileModalSeq) return;
+    if (err.code === 'chat_unavailable' || err.status === 404) {
+      closeProfileModal();
+      showToast('That chat is no longer available.');
+      loadChats({ silent: true });
+      return;
+    }
+    if (err.code === 'age') {
+      closeProfileModal();
+      showScreen('age-gate');
+      return;
+    }
+    if (err.code === 'no_profile') {
+      closeProfileModal();
+      showScreen('no-profile');
+      return;
+    }
+    renderProfileModalError(
+      err.message || 'Could not load that profile.',
+      () => openProfileModal(chatId, handle)
+    );
+  }
+}
+
+function askDeleteChat(chatId, handle) {
+  if (!chatId) return;
+  state.pendingDeleteChatId = chatId;
+  const label = handle ? `@${String(handle).replace(/^@+/, '')}` : 'this member';
+  const desc = $('delete-chat-desc');
+  if (desc) {
+    desc.textContent = `This removes your match and the whole conversation with ${label} for both of you. This can’t be undone.`;
+  }
+  const modal = $('delete-chat-modal');
+  if (modal) modal.classList.remove('hidden');
+}
+
+function cancelDeleteChat() {
+  state.pendingDeleteChatId = null;
+  closeModal('delete-chat-modal');
+}
+
+function finishDeletedChat(chatId) {
+  cancelDeleteChat();
+  if (state.profileModalChatId === chatId) closeProfileModal();
+  state.chats = state.chats.filter((chat) => chat.chat_id !== chatId);
+  if (state.activeChatId === chatId) {
+    state.activeChatId = null;
+    state.activeChatHandle = '';
+    state.activeChatMessages = [];
+    state.activeChatLastId = 0;
+    const panel = $('chat-panel');
+    if (panel) panel.classList.remove('thread-open');
+    const box = $('chat-messages');
+    if (box) box.innerHTML = '';
+    showChatError('');
+    updateChatComposerState();
+  }
+  if (state.chatPanelOpen) renderChatList();
+  updateChatBadge();
+  showToast('Chat deleted.');
+}
+
+async function confirmDeleteChat() {
+  const chatId = state.pendingDeleteChatId;
+  if (!chatId) {
+    cancelDeleteChat();
+    return;
+  }
+  const btn = $('delete-chat-confirm');
+  const originalLabel = btn ? btn.textContent : 'Delete chat';
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Deleting…';
+  }
+  try {
+    await apiJson(`/api/chats/${encodeURIComponent(chatId)}/delete`, {
+      method: 'GET',
+      json: {},
+    });
+    finishDeletedChat(chatId);
+  } catch (err) {
+    if (err.code === 'chat_unavailable' || err.status === 404) {
+      finishDeletedChat(chatId);
+    } else {
+      cancelDeleteChat();
+      showToast(err.message || 'Could not delete that chat.');
+    }
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = originalLabel;
+    }
+  }
+}
+
 function wireEvents() {
   updateChatBadge();
   updateAutoplayButton();
@@ -1908,6 +2406,23 @@ function wireEvents() {
     }
   });
   $('chat-thread-back').addEventListener('click', () => showChatList());
+  $('chat-view-profile').addEventListener('click', () => {
+    if (!state.activeChatId) return;
+    openProfileModal(state.activeChatId, state.activeChatHandle);
+  });
+  $('chat-delete').addEventListener('click', () => {
+    if (!state.activeChatId) return;
+    askDeleteChat(state.activeChatId, state.activeChatHandle);
+  });
+  $('profile-modal-close').addEventListener('click', () => closeProfileModal());
+  $('profile-modal').addEventListener('click', (e) => {
+    if (e.target === $('profile-modal')) closeProfileModal();
+  });
+  $('delete-chat-cancel').addEventListener('click', () => cancelDeleteChat());
+  $('delete-chat-confirm').addEventListener('click', () => confirmDeleteChat());
+  $('delete-chat-modal').addEventListener('click', (e) => {
+    if (e.target === $('delete-chat-modal')) cancelDeleteChat();
+  });
   $('chat-form').addEventListener('submit', (e) => {
     e.preventDefault();
     sendChatMessage();
@@ -2011,6 +2526,24 @@ function wireEvents() {
       if (e.target === $(id)) closeModal(id);
     });
   }
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    const deleteModal = $('delete-chat-modal');
+    if (deleteModal && !deleteModal.classList.contains('hidden')) {
+      cancelDeleteChat();
+      return;
+    }
+    const profileModal = $('profile-modal');
+    if (profileModal && !profileModal.classList.contains('hidden')) {
+      closeProfileModal();
+      return;
+    }
+    for (const id of ['prefs-modal', 'block-modal', 'match-modal']) {
+      const modal = $(id);
+      if (modal && !modal.classList.contains('hidden')) closeModal(id);
+    }
+  });
 }
 
 wireEvents();

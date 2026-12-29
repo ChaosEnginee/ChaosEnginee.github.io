@@ -231,12 +231,19 @@
           <div id="chat-thread-active" class="chat-thread-active">
             <div class="chat-thread-head">
               <button id="chat-thread-back" class="icon-btn chat-thread-back" title="Back to chats" aria-label="Back to chats">←</button>
-              <div id="chat-thread-avatar" class="chat-avatar chat-thread-avatar" aria-hidden="true">?</div>
-              <div class="chat-thread-meta">
-                <div id="chat-thread-title" class="chat-thread-title">@MATCH</div>
-                <div class="chat-thread-sub"><span class="chat-lock-dot" aria-hidden="true">🔒</span> Private &amp; anonymous · Discord identities stay hidden</div>
+              <button id="chat-view-profile" class="chat-thread-identity" type="button" title="View profile" aria-label="View profile">
+                <span id="chat-thread-avatar" class="chat-avatar chat-thread-avatar" aria-hidden="true">?</span>
+                <span class="chat-thread-meta">
+                  <span class="chat-thread-title-row">
+                    <span id="chat-thread-title" class="chat-thread-title">@MATCH</span>
+                    <span class="chat-thread-profile-chip">Profile</span>
+                  </span>
+                  <span class="chat-thread-sub"><span class="chat-lock-dot" aria-hidden="true">🔒</span> Private &amp; anonymous · Discord identities stay hidden</span>
+                </span>
+              </button>
+              <div class="chat-thread-actions">
+                <button id="chat-delete" class="icon-btn chat-delete-btn" type="button" title="Delete chat" aria-label="Delete chat">🗑</button>
               </div>
-              <div class="chat-thread-lock" aria-label="Private conversation">Private</div>
             </div>
 
             <div id="chat-messages" class="chat-messages" aria-live="polite"></div>
@@ -304,8 +311,28 @@
         </div>
       </div>
     </div>
+
+    <!-- Matched profile viewer -->
+    <div id="profile-modal" class="modal profile-modal hidden" role="dialog" aria-modal="true" aria-labelledby="profile-modal-title">
+      <div class="profile-sheet">
+        <button id="profile-modal-close" class="x-btn profile-close" type="button" aria-label="Close profile" title="Close">✕</button>
+        <div id="profile-modal-body" class="profile-sheet-body"></div>
+      </div>
+    </div>
+
+    <!-- Delete chat confirmation modal -->
+    <div id="delete-chat-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="delete-chat-title">
+      <div class="modal-card narrow-card">
+        <h2 id="delete-chat-title">🗑 Delete this chat?</h2>
+        <p class="muted" id="delete-chat-desc">This removes your match and the whole conversation for both of you. This can’t be undone.</p>
+        <div class="modal-actions">
+          <button id="delete-chat-cancel" class="btn btn-ghost">Cancel</button>
+          <button id="delete-chat-confirm" class="btn btn-danger">Delete chat</button>
+        </div>
+      </div>
+    </div>
   </div>
 
-  <script type="module" src="/bundle.js?v=20261229j"></script>
+  <script type="module" src="/bundle.js?v=20261229k"></script>
 </body>
 </html>
