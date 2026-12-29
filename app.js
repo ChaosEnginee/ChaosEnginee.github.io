@@ -2008,7 +2008,8 @@ function clearProfileCardUrl() {
 
 async function toggleProfileModalSong(audioUrl, button) {
   const url = String(audioUrl || '');
-  if (!url || !url.startsWith('/api/chats/') || !button) return;
+  const allowedUrl = url.startsWith('/api/chats/') || url === '/api/me/song';
+  if (!url || !allowedUrl || !button) return;
   if (profileAudio.el && profileAudio.sourceUrl === url) {
     if (profileAudio.el.paused) {
       try {
@@ -2113,14 +2114,21 @@ function renderProfileModalError(message, retry) {
   body.appendChild(wrap);
 }
 
-function buildProfileModalContent(profile, chatId, seq, fallbackHandle) {
+function buildProfileModalContent(profile, seq, fallbackHandle, options = {}) {
   const body = $('profile-modal-body');
   if (!body) return;
   body.innerHTML = '';
 
+  const ownPreview = Boolean(options.ownPreview);
+  const chatId = options.chatId || '';
   const handle = profileText(profile.handle) || profileText(fallbackHandle) || 'MEMBER';
   const displayName = profileText(profile.display_name) || handle;
   const view = makeEl('div', 'profile-view');
+  if (ownPreview) {
+    view.appendChild(
+      makeEl('div', 'profile-preview-banner', '👀 Preview — this is how other members see your profile.')
+    );
+  }
 
   const bg = profile.background && typeof profile.background === 'object' ? profile.background : {};
   const bgKey = String(bg.key || '');
@@ -2171,7 +2179,10 @@ function buildProfileModalContent(profile, chatId, seq, fallbackHandle) {
 
   (async () => {
     try {
-      const resp = await apiFetch(`/api/chats/${encodeURIComponent(chatId)}/card`);
+      const cardUrl =
+        profileText(profile.card_url) ||
+        (chatId ? `/api/chats/${encodeURIComponent(chatId)}/card` : '/api/me/card');
+      const resp = await apiFetch(cardUrl);
       if (seq !== state.profileModalSeq) return;
       if (!resp.ok) throw new Error('Card image unavailable.');
       const blob = await resp.blob();
@@ -2185,7 +2196,7 @@ function buildProfileModalContent(profile, chatId, seq, fallbackHandle) {
       state.profileCardUrl = objectUrl;
       const img = document.createElement('img');
       img.src = objectUrl;
-      img.alt = `@${handle} profile card`;
+      img.alt = ownPreview ? `@${handle} profile card preview` : `@${handle} profile card`;
       img.draggable = false;
       cardFrame.innerHTML = '';
       cardFrame.appendChild(img);
@@ -2303,7 +2314,9 @@ function buildProfileModalContent(profile, chatId, seq, fallbackHandle) {
     makeEl(
       'div',
       'profile-footnote',
-      `🔒 This is @${handle}’s SparkCord profile. Discord identities stay hidden.`
+      ownPreview
+        ? `🔒 This is how @${handle} appears to other members. Discord identities stay hidden.`
+        : `🔒 This is @${handle}’s SparkCord profile. Discord identities stay hidden.`
     )
   );
   body.appendChild(view);
@@ -2328,7 +2341,7 @@ async function openProfileModal(chatId, handle) {
   try {
     const data = await apiJson(`/api/chats/${encodeURIComponent(chatId)}/profile`);
     if (seq !== state.profileModalSeq || state.profileModalChatId !== chatId) return;
-    buildProfileModalContent(data.profile || {}, chatId, seq, handle);
+    buildProfileModalContent(data.profile || {}, seq, handle, { chatId });
   } catch (err) {
     if (seq !== state.profileModalSeq) return;
     if (err.code === 'chat_unavailable' || err.status === 404) {
@@ -2350,6 +2363,48 @@ async function openProfileModal(chatId, handle) {
     renderProfileModalError(
       err.message || 'Could not load that profile.',
       () => openProfileModal(chatId, handle)
+    );
+  }
+}
+
+async function openOwnProfileModal() {
+  stopProfileSong();
+  stopProfileModalAudio();
+  clearProfileCardUrl();
+  state.profileModalSeq += 1;
+  const seq = state.profileModalSeq;
+  state.profileModalChatId = null;
+  const modal = $('profile-modal');
+  const body = $('profile-modal-body');
+  if (!modal || !body) return;
+  body.innerHTML = '';
+  const loading = makeEl('div', 'profile-loading');
+  loading.append(makeEl('div', 'spinner small'), makeEl('span', '', 'Loading your profile preview…'));
+  body.appendChild(loading);
+  modal.classList.remove('hidden');
+  try {
+    const data = await apiJson('/api/me/profile');
+    if (seq !== state.profileModalSeq) return;
+    const profile = data.profile || {};
+    const handle =
+      profileText(profile.handle) ||
+      (state.me && state.me.profile ? profileText(state.me.profile.handle) : '');
+    buildProfileModalContent(profile, seq, handle, { ownPreview: true });
+  } catch (err) {
+    if (seq !== state.profileModalSeq) return;
+    if (err.code === 'age') {
+      closeProfileModal();
+      showScreen('age-gate');
+      return;
+    }
+    if (err.code === 'no_profile') {
+      closeProfileModal();
+      showScreen('no-profile');
+      return;
+    }
+    renderProfileModalError(
+      err.message || 'Could not load your profile preview.',
+      () => openOwnProfileModal()
     );
   }
 }
@@ -2429,6 +2484,7 @@ function wireEvents() {
   updateChatBadge();
   updateAutoplayButton();
   $('btn-chat').addEventListener('click', () => openChatPanel());
+  $('btn-my-profile').addEventListener('click', () => openOwnProfileModal());
   $('empty-chats').addEventListener('click', () => openChatPanel());
   $('chat-back').addEventListener('click', () => closeChatPanel());
   $('chat-refresh').addEventListener('click', async () => {
