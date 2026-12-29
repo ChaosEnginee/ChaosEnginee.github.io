@@ -175,9 +175,20 @@ async function boot() {
   showScreen('loading');
   try {
     const cfgResp = await fetch('/api/config', { cache: 'no-store', headers: { 'bypass-tunnel-reminder': '1' } });
+    const cfgText = await cfgResp.text();
     try {
-      state.cfg = await cfgResp.json();
+      state.cfg = JSON.parse(cfgText);
     } catch {
+      if (cfgText.includes('Tunnel Unavailable')) {
+        throw new Error(
+          'SparkCord’s Activity tunnel is offline right now — try again in a moment.'
+        );
+      }
+      if (cfgResp.status === 511 || cfgText.includes('Tunnel website ahead')) {
+        throw new Error(
+          'The SparkCord Activity tunnel requested browser verification. Close and relaunch the Activity in a moment.'
+        );
+      }
       throw new Error(
         `SparkCord's Activity API returned HTTP ${cfgResp.status} instead of JSON. ` +
         'Check that the Discord Developer Portal /api URL mapping points to the live SparkCord tunnel.'
@@ -781,18 +792,31 @@ function hideToastSoon() {
   /* Leave an existing toast visible until replaced; nothing to do. */
 }
 
+function safeExternalUrl(url) {
+  try {
+    const parsed = new URL(String(url || '').trim());
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    if (parsed.username || parsed.password) return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
 async function openLink(url) {
-  if (!url) return;
+  const safeUrl = safeExternalUrl(url);
+  if (!safeUrl) return;
+  if (safeUrl.startsWith('http://')) return;
   try {
     if (state.sdk && state.sdk.commands && state.sdk.commands.openExternalLink) {
-      await state.sdk.commands.openExternalLink({ url });
+      await state.sdk.commands.openExternalLink({ url: safeUrl });
       return;
     }
   } catch (err) {
     console.warn('openExternalLink failed; trying window.open.', err);
   }
   try {
-    window.open(url, '_blank', 'noopener,noreferrer');
+    window.open(safeUrl, '_blank', 'noopener,noreferrer');
   } catch {
     /* noop */
   }
