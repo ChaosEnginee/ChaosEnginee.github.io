@@ -2008,9 +2008,18 @@ function clearProfileCardUrl() {
 
 async function toggleProfileModalSong(audioUrl, button) {
   const url = String(audioUrl || '');
-  const allowedUrl = url.startsWith('/api/chats/') || url === '/api/me/song';
+  const allowedUrl =
+    url.startsWith('/api/chats/') ||
+    url === '/api/me/song' ||
+    url.startsWith('/api/me/song?');
   if (!url || !allowedUrl || !button) return;
   if (profileAudio.el && profileAudio.sourceUrl === url) {
+    if (profileAudio.button && profileAudio.button !== button) {
+      profileAudio.button.textContent = '▶';
+      profileAudio.button.setAttribute('aria-label', 'Play profile song');
+      profileAudio.button.title = 'Play profile song';
+    }
+    profileAudio.button = button;
     if (profileAudio.el.paused) {
       try {
         await profileAudio.el.play();
@@ -2114,6 +2123,51 @@ function renderProfileModalError(message, retry) {
   body.appendChild(wrap);
 }
 
+function buildProfileCardSongOverlay(profile) {
+  const song = profile && profile.song && typeof profile.song === 'object' ? profile.song : null;
+  if (!song) return null;
+  const title = profileText(song.title);
+  const artist = profileText(song.artist);
+  const link = profileText(song.link);
+  const playable = songPlayable(song) && Boolean(profile.song_url);
+  if (!title && !artist && !link && !playable) return null;
+  const wrap = makeEl('div', 'card-song profile-card-song');
+  wrap.addEventListener('pointerdown', (e) => e.stopPropagation());
+  const meta = makeEl('div', 'card-song-meta');
+  const icon = makeEl('span', 'card-song-icon', '🎵');
+  const text = makeEl('div', 'card-song-text');
+  text.appendChild(makeEl('div', 'card-song-title', title || (playable ? 'Profile song' : 'Song link')));
+  if (artist) text.appendChild(makeEl('div', 'card-song-artist', artist));
+  meta.append(icon, text);
+  wrap.appendChild(meta);
+  if (playable) {
+    const play = makeEl('button', 'card-song-btn profile-card-song-play', '▶');
+    play.type = 'button';
+    const playLabel = song.has_audio ? 'Play profile song' : 'Play 30s song preview';
+    play.title = playLabel;
+    play.setAttribute('aria-label', playLabel);
+    play.addEventListener('pointerdown', (e) => e.stopPropagation());
+    play.addEventListener('click', (e) => {
+      e.stopPropagation();
+      toggleProfileModalSong(profile.song_url, play);
+    });
+    wrap.appendChild(play);
+  }
+  if (link) {
+    const linkBtn = makeEl('button', 'card-song-btn', '🔗');
+    linkBtn.type = 'button';
+    linkBtn.title = 'Open song link';
+    linkBtn.setAttribute('aria-label', 'Open song link');
+    linkBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
+    linkBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openLink(link);
+    });
+    wrap.appendChild(linkBtn);
+  }
+  return wrap;
+}
+
 function buildProfileModalContent(profile, seq, fallbackHandle, options = {}) {
   const body = $('profile-modal-body');
   if (!body) return;
@@ -2126,7 +2180,11 @@ function buildProfileModalContent(profile, seq, fallbackHandle, options = {}) {
   const view = makeEl('div', 'profile-view');
   if (ownPreview) {
     view.appendChild(
-      makeEl('div', 'profile-preview-banner', '👀 Preview — this is how other members see your profile.')
+      makeEl(
+        'div',
+        'profile-preview-banner',
+        '👀 Preview — this is how other members see your profile: card, song, background, and all.'
+      )
     );
   }
 
@@ -2179,9 +2237,10 @@ function buildProfileModalContent(profile, seq, fallbackHandle, options = {}) {
 
   (async () => {
     try {
-      const cardUrl =
+      const baseCardUrl =
         profileText(profile.card_url) ||
         (chatId ? `/api/chats/${encodeURIComponent(chatId)}/card` : '/api/me/card');
+      const cardUrl = `${baseCardUrl}${baseCardUrl.includes('?') ? '&' : '?'}t=${Date.now()}`;
       const resp = await apiFetch(cardUrl);
       if (seq !== state.profileModalSeq) return;
       if (!resp.ok) throw new Error('Card image unavailable.');
@@ -2200,6 +2259,8 @@ function buildProfileModalContent(profile, seq, fallbackHandle, options = {}) {
       img.draggable = false;
       cardFrame.innerHTML = '';
       cardFrame.appendChild(img);
+      const overlay = buildProfileCardSongOverlay(profile);
+      if (overlay) cardFrame.appendChild(overlay);
     } catch {
       if (seq !== state.profileModalSeq) return;
       cardFrame.innerHTML = '';

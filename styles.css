@@ -822,7 +822,8 @@ body {
   background: #0d0820;
 }
 .swipe-card.behind { filter: brightness(0.75); }
-.swipe-card .card-song {
+.swipe-card .card-song,
+.profile-card-frame .card-song {
   position: absolute;
   left: 50%;
   bottom: 16px;
@@ -843,6 +844,9 @@ body {
   pointer-events: auto;
   cursor: default;
   text-align: left;
+}
+.profile-card-frame .card-song {
+  bottom: 14px;
 }
 .card-song-meta {
   display: flex;
@@ -2055,6 +2059,7 @@ body {
   color: rgba(255, 143, 192, 0.9);
 }
 .profile-card-frame {
+  position: relative;
   display: grid;
   place-items: center;
   min-height: 120px;
