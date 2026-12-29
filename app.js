@@ -55,7 +55,117 @@ function saveAutoplaySetting(on) {
 state.autoplaySongs = readAutoplaySetting();
 state.autoplayBlockedNotified = false;
 
+const INTRO_MIN_MS = 1650;
+const INTRO_OUT_MS = 520;
+const INTRO_STATUS_LINES = [
+  'Aligning the stars…',
+  'Warming up the Spark Deck…',
+  'Polishing every profile…',
+  'Opening private chats…',
+];
+const introState = {
+  startedAt: 0,
+  timer: null,
+  hideTimer: null,
+  index: 0,
+  leaving: false,
+};
+
+function hideIntroNow() {
+  clearInterval(introState.timer);
+  clearTimeout(introState.hideTimer);
+  introState.timer = null;
+  introState.hideTimer = null;
+  introState.leaving = false;
+  const el = $('loading');
+  if (!el) return;
+  el.classList.add('hidden');
+  el.classList.remove('active', 'intro-run', 'intro-leave');
+  el.setAttribute('aria-busy', 'false');
+}
+
+function startIntro() {
+  const el = $('loading');
+  const status = $('loading-text');
+  if (!el) return;
+  clearInterval(introState.timer);
+  clearTimeout(introState.hideTimer);
+  el.classList.remove('hidden', 'intro-leave', 'intro-run');
+  el.classList.add('active');
+  void el.offsetWidth;
+  el.classList.add('intro-run');
+  el.setAttribute('aria-busy', 'true');
+  introState.startedAt = performance.now();
+  introState.index = 0;
+  introState.leaving = false;
+  if (status) {
+    status.textContent = INTRO_STATUS_LINES[0];
+    status.classList.remove('swap');
+  }
+  const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (reduceMotion) return;
+  introState.timer = setInterval(() => {
+    if (!status || introState.leaving) return;
+    introState.index = (introState.index + 1) % INTRO_STATUS_LINES.length;
+    status.textContent = INTRO_STATUS_LINES[introState.index];
+    status.classList.remove('swap');
+    void status.offsetWidth;
+    status.classList.add('swap');
+  }, 820);
+}
+
 function showScreen(id) {
+  const loading = $('loading');
+  if (id === 'loading') {
+    for (const name of SCREENS) {
+      const el = $(name);
+      if (el) el.classList.toggle('hidden', name !== 'loading');
+    }
+    startIntro();
+    return;
+  }
+
+  const loadingVisible = loading && !loading.classList.contains('hidden');
+  if (loadingVisible) {
+    for (const name of SCREENS) {
+      const el = $(name);
+      if (!el) continue;
+      if (name === 'loading') {
+        el.classList.remove('hidden');
+        continue;
+      }
+      el.classList.toggle('hidden', name !== id);
+    }
+    if (introState.leaving) return;
+
+    clearInterval(introState.timer);
+    introState.timer = null;
+    clearTimeout(introState.hideTimer);
+    introState.hideTimer = null;
+    introState.leaving = true;
+    loading.setAttribute('aria-busy', 'false');
+
+    const status = $('loading-text');
+    if (status) {
+      status.textContent = id === 'deck-screen' ? 'Your Spark Deck is ready ✨' : 'Ready ✨';
+      status.classList.remove('swap');
+      void status.offsetWidth;
+      status.classList.add('swap');
+    }
+
+    const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const remaining = reduceMotion ? 0 : Math.max(0, INTRO_MIN_MS - (performance.now() - introState.startedAt));
+    introState.hideTimer = setTimeout(() => {
+      if (reduceMotion) {
+        hideIntroNow();
+        return;
+      }
+      loading.classList.add('intro-leave');
+      introState.hideTimer = setTimeout(hideIntroNow, INTRO_OUT_MS);
+    }, remaining);
+    return;
+  }
+
   for (const name of SCREENS) {
     const el = $(name);
     if (el) el.classList.toggle('hidden', name !== id);
