@@ -180,7 +180,7 @@
       </li>
       <li>
         <span class="num">3</span>
-        <span id="step-3"><strong>Paste the referral code</strong> into the “Referral code” field when building your profile — or finish your profile, then run <code>/referral code:&lt;code&gt;</code>.</span>
+        <span id="step-3"><strong>Finish building your profile</strong> with <code>/match</code>, then run <code>/referral code:&lt;code&gt;</code> in Discord to credit your friend.</span>
       </li>
     </ol>
 
@@ -208,9 +208,9 @@
         codeEl.textContent = code;
         document.title = 'Join SparkCord — Referral ' + code;
         step3.innerHTML =
-          '<strong>Paste your referral code <code>' + code + '</code></strong> into the ' +
-          '“Referral code” field when building your profile — or finish your profile, then run ' +
-          '<code>/referral code:' + code + '</code>.';
+          '<strong>Copy your referral code <code>' + code + '</code></strong>, finish building ' +
+          'your profile with <code>/match</code>, then run ' +
+          '<code>/referral code:' + code + '</code> in Discord.';
         copyBtn.addEventListener('click', async function () {
           try {
             await navigator.clipboard.writeText(code);
