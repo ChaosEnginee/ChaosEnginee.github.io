@@ -576,7 +576,7 @@ function buildCardElement(item, isTop) {
   el.className = `swipe-card ${isTop ? 'top' : 'behind'}`;
   const img = document.createElement('img');
   img.src = item.blobUrl;
-  img.alt = `${item.display_name || 'SparkCord member'} profile card`;
+  img.alt = `${item.handle ? `@${item.handle} · ` : ''}${item.display_name || 'SparkCord member'} profile card`;
   img.draggable = false;
   img.setAttribute('draggable', 'false');
   el.appendChild(img);
@@ -1155,7 +1155,8 @@ function wireEvents() {
   $('btn-block').addEventListener('click', () => {
     const top = state.deck[0];
     if (!top || state.busy) return;
-    $('block-desc').textContent = `You and ${top.display_name || 'this member'} won’t see each other in the Spark Deck or matches again.`;
+    const blockTarget = top.handle ? `@${top.handle}` : (top.display_name || 'this member');
+    $('block-desc').textContent = `You and ${blockTarget} won’t see each other in the Spark Deck or matches again.`;
     $('block-modal').classList.remove('hidden');
   });
   $('block-cancel').addEventListener('click', () => closeModal('block-modal'));
