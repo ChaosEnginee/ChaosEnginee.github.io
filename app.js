@@ -15,6 +15,13 @@ const state = {
   toastTimer: null,
 };
 
+const audioPlayer = {
+  el: null,
+  url: null,
+  userId: null,
+  button: null,
+};
+
 function showScreen(id) {
   for (const name of SCREENS) {
     const el = $(name);
@@ -168,7 +175,14 @@ async function boot() {
   showScreen('loading');
   try {
     const cfgResp = await fetch('/api/config', { cache: 'no-store', headers: { 'bypass-tunnel-reminder': '1' } });
-    state.cfg = await cfgResp.json();
+    try {
+      state.cfg = await cfgResp.json();
+    } catch {
+      throw new Error(
+        `SparkCord's Activity API returned HTTP ${cfgResp.status} instead of JSON. ` +
+        'Check that the Discord Developer Portal /api URL mapping points to the live SparkCord tunnel.'
+      );
+    }
     if (!state.cfg || !state.cfg.ok) throw new Error('SparkCord Activity configuration is unavailable.');
 
     if (!state.sdk) {
@@ -218,7 +232,33 @@ async function refreshMe() {
   return true;
 }
 
+function stopProfileSong() {
+  if (audioPlayer.el) {
+    try {
+      audioPlayer.el.pause();
+    } catch {
+      /* noop */
+    }
+  }
+  if (audioPlayer.url) {
+    try {
+      URL.revokeObjectURL(audioPlayer.url);
+    } catch {
+      /* noop */
+    }
+  }
+  if (audioPlayer.button) {
+    audioPlayer.button.textContent = '▶';
+    audioPlayer.button.disabled = false;
+  }
+  audioPlayer.el = null;
+  audioPlayer.url = null;
+  audioPlayer.userId = null;
+  audioPlayer.button = null;
+}
+
 function revokeDeck() {
+  stopProfileSong();
   for (const item of state.deck) {
     if (item && item.blobUrl) {
       try {
@@ -331,6 +371,127 @@ async function ensureCardImage(item) {
   return item.imgPromise;
 }
 
+function setSongButtonState(button, playing) {
+  if (!button) return;
+  button.textContent = playing ? '❚❚' : '▶';
+  button.setAttribute('aria-label', playing ? 'Pause profile song' : 'Play profile song');
+}
+
+async function toggleProfileSong(item, button) {
+  const song = item && item.song ? item.song : null;
+  if (!song || !song.has_audio) return;
+  if (audioPlayer.userId === String(item.user_id) && audioPlayer.el) {
+    if (audioPlayer.el.paused) {
+      try {
+        await audioPlayer.el.play();
+      } catch {
+        showToast('Could not play that song.');
+      }
+    } else {
+      audioPlayer.el.pause();
+    }
+    return;
+  }
+  stopProfileSong();
+  button.disabled = true;
+  button.textContent = '…';
+  try {
+    const resp = await apiFetch(`/api/song/${encodeURIComponent(item.user_id)}`);
+    if (!resp.ok) throw new Error('Could not load that song.');
+    const blob = await resp.blob();
+    const url = URL.createObjectURL(blob);
+    const audio = new Audio(url);
+    audio.preload = 'auto';
+    audio.addEventListener('play', () => {
+      if (audioPlayer.el === audio) setSongButtonState(audioPlayer.button, true);
+    });
+    audio.addEventListener('pause', () => {
+      if (audioPlayer.el === audio) setSongButtonState(audioPlayer.button, false);
+    });
+    audio.addEventListener('ended', () => {
+      if (audioPlayer.el === audio) setSongButtonState(audioPlayer.button, false);
+    });
+    audio.addEventListener('error', () => {
+      if (audioPlayer.el !== audio) return;
+      stopProfileSong();
+      showToast('Could not play that song.');
+    });
+    audioPlayer.el = audio;
+    audioPlayer.url = url;
+    audioPlayer.userId = String(item.user_id);
+    audioPlayer.button = button;
+    button.disabled = false;
+    await audio.play();
+  } catch (err) {
+    if (audioPlayer.userId === String(item.user_id)) stopProfileSong();
+    else {
+      button.disabled = false;
+      button.textContent = '▶';
+    }
+    showToast(err.message || 'Could not play that song.');
+  }
+}
+
+function buildSongOverlay(item) {
+  const song = item && item.song ? item.song : null;
+  if (!song) return null;
+  const title = String(song.title || '').trim();
+  const artist = String(song.artist || '').trim();
+  const link = String(song.link || '').trim();
+  if (!title && !artist && !link && !song.has_audio) return null;
+  const wrap = document.createElement('div');
+  wrap.className = 'card-song';
+  wrap.addEventListener('pointerdown', (e) => e.stopPropagation());
+  const meta = document.createElement('div');
+  meta.className = 'card-song-meta';
+  const icon = document.createElement('span');
+  icon.className = 'card-song-icon';
+  icon.textContent = '🎵';
+  const text = document.createElement('div');
+  text.className = 'card-song-text';
+  const titleEl = document.createElement('div');
+  titleEl.className = 'card-song-title';
+  titleEl.textContent = title || (song.has_audio ? 'Profile song' : 'Song link');
+  text.appendChild(titleEl);
+  if (artist) {
+    const artistEl = document.createElement('div');
+    artistEl.className = 'card-song-artist';
+    artistEl.textContent = artist;
+    text.appendChild(artistEl);
+  }
+  meta.appendChild(icon);
+  meta.appendChild(text);
+  wrap.appendChild(meta);
+  if (song.has_audio) {
+    const play = document.createElement('button');
+    play.type = 'button';
+    play.className = 'card-song-btn';
+    play.textContent = '▶';
+    play.setAttribute('aria-label', 'Play profile song');
+    play.addEventListener('pointerdown', (e) => e.stopPropagation());
+    play.addEventListener('click', (e) => {
+      e.stopPropagation();
+      toggleProfileSong(item, play);
+    });
+    wrap.appendChild(play);
+  }
+  if (link) {
+    const linkBtn = document.createElement('button');
+    linkBtn.type = 'button';
+    linkBtn.className = 'card-song-btn';
+    linkBtn.textContent = '🔗';
+    linkBtn.title = 'Open song link';
+    linkBtn.setAttribute('aria-label', 'Open song link');
+    linkBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
+    linkBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openLink(link);
+    });
+    wrap.appendChild(linkBtn);
+  }
+  return wrap;
+}
+
 function buildCardElement(item, isTop) {
   const el = document.createElement('div');
   el.className = `swipe-card ${isTop ? 'top' : 'behind'}`;
@@ -341,6 +502,8 @@ function buildCardElement(item, isTop) {
   img.setAttribute('draggable', 'false');
   el.appendChild(img);
   if (isTop) {
+    const songOverlay = buildSongOverlay(item);
+    if (songOverlay) el.appendChild(songOverlay);
     const like = document.createElement('div');
     like.className = 'stamp like';
     like.textContent = 'LIKE';
@@ -356,6 +519,7 @@ function buildCardElement(item, isTop) {
 }
 
 function removeTopLocal() {
+  stopProfileSong();
   const top = state.deck.shift();
   if (top && top.blobUrl) {
     try {
@@ -450,6 +614,7 @@ async function renderStack() {
   const empty = $('empty-state');
   const actionBar = $('action-bar');
   if (!stack) return;
+  stopProfileSong();
 
   const top = state.deck[0];
   if (!top) {
