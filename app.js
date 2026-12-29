@@ -239,14 +239,24 @@ async function authorizeCode() {
   }
 }
 
+function encodePayload(value) {
+  const bytes = new TextEncoder().encode(JSON.stringify(value));
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
 async function establishSession() {
   const code = await authorizeCode();
   const body = { instance_id: state.sdk.instanceId };
   if (code) body.code = code;
-  const resp = await fetch('/api/session', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'bypass-tunnel-reminder': '1' },
-    body: JSON.stringify(body),
+  // GET with a URL-safe payload avoids the Origin header that localtunnel
+  // blocks when Discord's proxy forwards browser POST requests.
+  const resp = await fetch(`/api/session?payload=${encodePayload(body)}`, {
+    method: 'GET',
+    headers: { 'bypass-tunnel-reminder': '1' },
     cache: 'no-store',
   });
   let payload = {};
@@ -270,18 +280,25 @@ async function apiFetch(path, opts = {}, allowRetry = true) {
   const headers = new Headers(opts.headers || {});
   headers.set('bypass-tunnel-reminder', '1');
   if (state.token) headers.set('Authorization', `Bearer ${state.token}`);
+  const method = opts.method || 'GET';
+  let url = path;
   const init = {
-    method: opts.method || (opts.json !== undefined ? 'POST' : 'GET'),
+    method,
     headers,
     cache: opts.cache || 'no-store',
   };
   if (opts.json !== undefined) {
-    headers.set('Content-Type', 'application/json');
-    init.body = JSON.stringify(opts.json);
-  } else if (opts.body !== undefined) {
+    if (method === 'GET' || method === 'HEAD') {
+      const sep = url.includes('?') ? '&' : '?';
+      url += `${sep}payload=${encodePayload(opts.json)}`;
+    } else {
+      headers.set('Content-Type', 'application/json');
+      init.body = JSON.stringify(opts.json);
+    }
+  } else if (opts.body !== undefined && method !== 'GET' && method !== 'HEAD') {
     init.body = opts.body;
   }
-  const resp = await fetch(path, init);
+  const resp = await fetch(url, init);
   if (resp.status === 401 && allowRetry && path !== '/api/session') {
     cacheToken(null);
     state.token = null;
@@ -1383,7 +1400,7 @@ async function sendChatMessage() {
   if (sendBtn) sendBtn.disabled = true;
   showChatError('');
   try {
-    const data = await apiJson(`/api/chats/${encodeURIComponent(chatId)}/messages`, {
+    const data = await apiJson(`/api/chats/${encodeURIComponent(chatId)}/send`, {
       json: { text },
     });
     if (state.activeChatId === chatId && data.message) {
