@@ -28,6 +28,7 @@ const state = {
   profileModalChatId: null,
   profileModalSeq: 0,
   profileCardUrl: null,
+  profilePfpUrl: null,
   pendingDeleteChatId: null,
 };
 
@@ -2006,6 +2007,17 @@ function clearProfileCardUrl() {
   state.profileCardUrl = null;
 }
 
+function clearProfilePfpUrl() {
+  if (state.profilePfpUrl) {
+    try {
+      URL.revokeObjectURL(state.profilePfpUrl);
+    } catch {
+      /* noop */
+    }
+  }
+  state.profilePfpUrl = null;
+}
+
 async function toggleProfileModalSong(audioUrl, button) {
   const url = String(audioUrl || '');
   const allowedUrl =
@@ -2101,6 +2113,7 @@ function closeProfileModal() {
   state.profileModalChatId = null;
   stopProfileModalAudio();
   clearProfileCardUrl();
+  clearProfilePfpUrl();
   const modal = $('profile-modal');
   if (modal) modal.classList.add('hidden');
   const body = $('profile-modal-body');
@@ -2206,6 +2219,33 @@ function buildProfileModalContent(profile, seq, fallbackHandle, options = {}) {
   const heroAvatar = makeEl('div', 'chat-avatar profile-hero-avatar', chatHandleInitial(handle));
   heroAvatar.setAttribute('aria-hidden', 'true');
   applyChatAvatarHue(heroAvatar, handle);
+  const pfpUrl = profileText(profile.pfp_url);
+  if (pfpUrl && (pfpUrl.startsWith('/api/chats/') || pfpUrl === '/api/me/pfp')) {
+    (async () => {
+      try {
+        const resp = await apiFetch(`${pfpUrl}${pfpUrl.includes('?') ? '&' : '?'}t=${Date.now()}`);
+        if (seq !== state.profileModalSeq || !resp.ok) return;
+        const blob = await resp.blob();
+        if (seq !== state.profileModalSeq) return;
+        const objectUrl = URL.createObjectURL(blob);
+        if (seq !== state.profileModalSeq) {
+          URL.revokeObjectURL(objectUrl);
+          return;
+        }
+        clearProfilePfpUrl();
+        state.profilePfpUrl = objectUrl;
+        const img = document.createElement('img');
+        img.src = objectUrl;
+        img.alt = '';
+        img.draggable = false;
+        heroAvatar.textContent = '';
+        heroAvatar.classList.add('has-pfp');
+        heroAvatar.appendChild(img);
+      } catch {
+        /* keep the monogram fallback */
+      }
+    })();
+  }
   const heroId = makeEl('div', 'profile-hero-id');
   const nameEl = makeEl('h2', 'profile-name', displayName);
   nameEl.id = 'profile-modal-title';

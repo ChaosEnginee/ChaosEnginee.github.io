@@ -2005,6 +2005,14 @@ body {
   border-radius: 22px;
   font-size: 26px;
   position: relative;
+  overflow: hidden;
+}
+.profile-hero-avatar.has-pfp::after { display: none; }
+.profile-hero-avatar img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 .profile-hero-id { min-width: 0; flex: 1 1 auto; padding-right: 34px; }
 .profile-name {
