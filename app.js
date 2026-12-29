@@ -674,18 +674,35 @@ function updateAutoplayButton() {
   btn.setAttribute('aria-pressed', on ? 'true' : 'false');
 }
 
+function songPlayable(song) {
+  return Boolean(song && (song.has_audio || song.link));
+}
+
 async function startProfileSong(item, button, { auto = false } = {}) {
   const song = item && item.song ? item.song : null;
-  if (!song || !song.has_audio) return;
+  if (!songPlayable(song)) return;
   stopProfileSong();
   const seq = audioPlayer.requestSeq;
-  button.disabled = true;
-  button.textContent = '…';
+  if (button) {
+    button.disabled = true;
+    button.textContent = '…';
+  }
   let objectUrl = null;
   try {
     const resp = await apiFetch(`/api/song/${encodeURIComponent(item.user_id)}`);
     if (seq !== audioPlayer.requestSeq) return;
-    if (!resp.ok) throw new Error('Could not load that song.');
+    if (!resp.ok) {
+      let payload = {};
+      try {
+        payload = await resp.json();
+      } catch {
+        payload = {};
+      }
+      const err = new Error(payload.error || 'Could not load that song.');
+      err.code = payload.code;
+      err.status = resp.status;
+      throw err;
+    }
     const blob = await resp.blob();
     if (seq !== audioPlayer.requestSeq) return;
     objectUrl = URL.createObjectURL(blob);
@@ -702,14 +719,19 @@ async function startProfileSong(item, button, { auto = false } = {}) {
     });
     audio.addEventListener('error', () => {
       if (audioPlayer.el !== audio) return;
+      const failedButton = audioPlayer.button;
       stopProfileSong();
+      if (failedButton) failedButton.textContent = '▶';
       showToast('Could not play that song.');
     });
     audioPlayer.el = audio;
     audioPlayer.url = objectUrl;
     audioPlayer.userId = String(item.user_id);
     audioPlayer.button = button;
-    button.disabled = false;
+    if (button) {
+      button.disabled = false;
+      button.textContent = '▶';
+    }
     await audio.play();
   } catch (err) {
     if (objectUrl && audioPlayer.url !== objectUrl) {
@@ -721,8 +743,10 @@ async function startProfileSong(item, button, { auto = false } = {}) {
     }
     if (seq !== audioPlayer.requestSeq) return;
     stopProfileSong();
-    button.disabled = false;
-    button.textContent = '▶';
+    if (button) {
+      button.disabled = false;
+      button.textContent = '▶';
+    }
     const blockedByPolicy =
       auto && err && (err.name === 'NotAllowedError' || /not allowed/i.test(String(err.message || '')));
     if (blockedByPolicy) {
@@ -732,13 +756,14 @@ async function startProfileSong(item, button, { auto = false } = {}) {
       }
       return;
     }
+    if (auto) return;
     showToast((err && err.message) || 'Could not play that song.');
   }
 }
 
 async function toggleProfileSong(item, button) {
   const song = item && item.song ? item.song : null;
-  if (!song || !song.has_audio) return;
+  if (!songPlayable(song)) return;
   if (audioPlayer.userId === String(item.user_id) && audioPlayer.el) {
     if (audioPlayer.el.paused) {
       try {
@@ -757,7 +782,7 @@ async function toggleProfileSong(item, button) {
 function maybeAutoplayTop() {
   if (state.autoplaySongs === false) return;
   const top = state.deck[0];
-  if (!top || !top.song || !top.song.has_audio) return;
+  if (!top || !songPlayable(top.song)) return;
   const button = document.querySelector('#card-stack .swipe-card.top .card-song-btn[data-song-play]');
   if (!button) return;
   startProfileSong(top, button, { auto: true });
@@ -769,7 +794,8 @@ function buildSongOverlay(item) {
   const title = String(song.title || '').trim();
   const artist = String(song.artist || '').trim();
   const link = String(song.link || '').trim();
-  if (!title && !artist && !link && !song.has_audio) return null;
+  const playable = songPlayable(song);
+  if (!title && !artist && !link && !playable) return null;
   const wrap = document.createElement('div');
   wrap.className = 'card-song';
   wrap.addEventListener('pointerdown', (e) => e.stopPropagation());
@@ -782,7 +808,7 @@ function buildSongOverlay(item) {
   text.className = 'card-song-text';
   const titleEl = document.createElement('div');
   titleEl.className = 'card-song-title';
-  titleEl.textContent = title || (song.has_audio ? 'Profile song' : 'Song link');
+  titleEl.textContent = title || (playable ? 'Profile song' : 'Song link');
   text.appendChild(titleEl);
   if (artist) {
     const artistEl = document.createElement('div');
@@ -793,14 +819,15 @@ function buildSongOverlay(item) {
   meta.appendChild(icon);
   meta.appendChild(text);
   wrap.appendChild(meta);
-  if (song.has_audio) {
+  if (playable) {
     const play = document.createElement('button');
     play.type = 'button';
     play.className = 'card-song-btn';
     play.textContent = '▶';
     play.dataset.songPlay = '1';
-    play.title = 'Play profile song';
-    play.setAttribute('aria-label', 'Play profile song');
+    const playLabel = song.has_audio ? 'Play profile song' : 'Play 30s song preview';
+    play.title = playLabel;
+    play.setAttribute('aria-label', playLabel);
     play.addEventListener('pointerdown', (e) => e.stopPropagation());
     play.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -2001,7 +2028,15 @@ async function toggleProfileModalSong(audioUrl, button) {
   try {
     const resp = await apiFetch(url);
     if (reqSeq !== profileAudio.reqSeq) return;
-    if (!resp.ok) throw new Error('Could not load that song.');
+    if (!resp.ok) {
+      let payload = {};
+      try {
+        payload = await resp.json();
+      } catch {
+        payload = {};
+      }
+      throw new Error(payload.error || 'Could not load that song.');
+    }
     const blob = await resp.blob();
     if (reqSeq !== profileAudio.reqSeq) return;
     const objectUrl = URL.createObjectURL(blob);
@@ -2212,11 +2247,12 @@ function buildProfileModalContent(profile, chatId, seq, fallbackHandle) {
       songMeta.appendChild(makeEl('div', 'profile-song-artist', 'Tap 🔗 to open the song link'));
     }
     const songActions = makeEl('div', 'profile-song-actions');
-    if (song.has_audio && profile.song_url) {
+    if (songPlayable(song) && profile.song_url) {
       const play = makeEl('button', 'profile-song-btn', '▶');
       play.type = 'button';
-      play.title = 'Play profile song';
-      play.setAttribute('aria-label', 'Play profile song');
+      const playLabel = song.has_audio ? 'Play profile song' : 'Play 30s song preview';
+      play.title = playLabel;
+      play.setAttribute('aria-label', playLabel);
       play.addEventListener('click', () => toggleProfileModalSong(profile.song_url, play));
       songActions.appendChild(play);
     }
