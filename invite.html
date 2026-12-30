@@ -247,7 +247,7 @@
         <div class="share-title">🎟️ Your early-supporter spot</div>
         <span class="age-chip" id="spot-seat">—</span>
       </div>
-      <p class="share-note" id="spot-note">Your spot is saved. Copy your code and use it with <code>/match</code> in Discord.</p>
+      <p class="share-note" id="spot-note">Copy your code and use it with <code>/match</code> in Discord to save your spot.</p>
       <div class="code-row">
         <span class="code spot-code" id="spot-code">—</span>
         <button class="copy-btn" id="spot-copy" type="button">Copy code</button>
@@ -331,7 +331,6 @@
         ' Build a profile, add a profile song, and match privately.';
       let shareLink = genericUrl;
 
-      const API_BASE = 'https://sparkcord-activity-api.loca.lt';
       const spotCard = document.getElementById('spot-card');
       const spotSeat = document.getElementById('spot-seat');
       const spotCode = document.getElementById('spot-code');
@@ -341,51 +340,56 @@
       const step2 = document.getElementById('step-2');
       let inviteClaim = null;
       let inviteCode = '';
-      try {
-        const stored = JSON.parse(localStorage.getItem('sparkcord_invite_claim') || 'null');
-        if (stored && typeof stored.code === 'string' && stored.code) inviteClaim = stored;
-      } catch (_) {}
+
+      function inviteCodeForBrowser() {
+        const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+        let base = '';
+        try { base = localStorage.getItem('sparkcord_invite_code_base') || ''; } catch (_) {}
+        if (!/^INV-[A-Z0-9]{8}$/.test(base)) {
+          let rand = '';
+          if (window.crypto && crypto.getRandomValues) {
+            const buf = new Uint8Array(8);
+            crypto.getRandomValues(buf);
+            for (let i = 0; i < buf.length; i += 1) rand += alphabet[buf[i] % alphabet.length];
+          } else {
+            for (let i = 0; i < 8; i += 1) rand += alphabet[Math.floor(Math.random() * alphabet.length)];
+          }
+          base = 'INV-' + rand;
+          try { localStorage.setItem('sparkcord_invite_code_base', base); } catch (_) {}
+        }
+        const refForSpot = code || '';
+        if (refForSpot && /^\d{15,24}$/.test(refForSpot)) {
+          base += '-R' + refForSpot;
+        }
+        return base;
+      }
 
       function showSpot(claim) {
         if (!claim || !claim.code) return;
         inviteClaim = claim;
         inviteCode = claim.code;
         spotCard.classList.remove('hidden');
-        spotCard.classList.toggle('waitlist', !claim.eligible);
-        spotSeat.textContent = claim.eligible
-          ? ('Spot #' + claim.seat + ' / ' + claim.limit)
-          : 'Waitlist';
+        spotCard.classList.remove('waitlist');
+        spotSeat.textContent = '1 month SparkCord+';
         spotCode.textContent = claim.code;
         if (claim.premium_granted) {
           spotNote.innerHTML =
             '✅ <strong>SparkCord+ is active on your account.</strong> Your early-supporter reward was applied.';
-        } else if (claim.eligible) {
-          spotNote.innerHTML =
-            'Your spot is saved in SparkCord. Copy this code and run ' +
-            '<code>/match code:' + claim.code + '</code> in Discord to activate ' +
-            '<strong>1 month of SparkCord+</strong> when you finish your profile.';
         } else {
           spotNote.innerHTML =
-            'The first 50 early-supporter spots are claimed, but your profile can still ' +
-            'unlock <strong>Lifetime SparkCord+</strong> by inviting a friend.';
+            'Copy this code and run <code>/match code:' + claim.code + '</code> in Discord ' +
+            'to save your spot and activate <strong>1 month of SparkCord+</strong> when you finish your profile.';
         }
         if (step2) {
-          step2.innerHTML = claim.eligible || claim.premium_granted
-            ? '<strong>Run <code>/match code:' + claim.code + '</code></strong> in Discord and tap <strong>✍️ Build my profile</strong> to activate your reward.'
-            : '<strong>Run <code>/match</code></strong> in Discord and tap <strong>✍️ Build my profile</strong>.';
+          step2.innerHTML =
+            '<strong>Run <code>/match code:' + claim.code + '</code></strong> in Discord and tap ' +
+            '<strong>✍️ Build my profile</strong> to save your spot and activate your reward.';
         }
-        if (claim.eligible && !claim.premium_granted) {
-          spotStatus.textContent = claim.slots_left > 0
-            ? (claim.slots_left + ' of ' + claim.limit + ' early-supporter spots left')
-            : 'You hold one of the final early-supporter spots!';
-        } else if (claim.premium_granted) {
-          spotStatus.textContent = 'Early-supporter reward applied ✓';
-        } else {
-          spotStatus.textContent = '';
-        }
+        spotStatus.textContent = claim.premium_granted
+          ? 'Early-supporter reward applied ✓'
+          : 'First 50 SparkCord sign-ups get 1 month of SparkCord+';
         try { localStorage.setItem('sparkcord_invite_claim', JSON.stringify(claim)); } catch (_) {}
       }
-      if (inviteClaim) showSpot(inviteClaim);
 
       if (spotCopy) {
         spotCopy.addEventListener('click', function () {
@@ -395,58 +399,6 @@
             setTimeout(function () { spotCopy.textContent = 'Copy code'; }, 1800);
           });
         });
-      }
-
-      function inviteVisitorId() {
-        let vid = '';
-        try { vid = localStorage.getItem('sparkcord_invite_visitor') || ''; } catch (_) {}
-        if (!vid) {
-          vid = (window.crypto && crypto.randomUUID)
-            ? crypto.randomUUID()
-            : ('v' + Date.now().toString(36) + Math.random().toString(36).slice(2, 12));
-          try { localStorage.setItem('sparkcord_invite_visitor', vid); } catch (_) {}
-        }
-        return vid;
-      }
-
-      function jsonpInvite(params) {
-        return new Promise(function (resolve, reject) {
-          const cb = '__sparkcordInvite' + Date.now().toString(36) + Math.floor(Math.random() * 100000);
-          const script = document.createElement('script');
-          let done = false;
-          function cleanup() {
-            if (done) return;
-            done = true;
-            try { delete window[cb]; } catch (_) { window[cb] = undefined; }
-            if (script.parentNode) script.parentNode.removeChild(script);
-          }
-          window[cb] = function (data) {
-            cleanup();
-            resolve(data);
-          };
-          script.onerror = function () { cleanup(); reject(new Error('invite api unavailable')); };
-          const qs = new URLSearchParams(params);
-          qs.set('callback', cb);
-          script.src = API_BASE + '/api/invite/signup?' + qs.toString();
-          document.head.appendChild(script);
-          setTimeout(function () { cleanup(); reject(new Error('invite api timeout')); }, 9000);
-        });
-      }
-
-      async function registerInviteSpot() {
-        try {
-          const params = { visitor: inviteVisitorId(), source: 'invite' };
-          const refForSpot = code || (function () {
-            try { return localStorage.getItem('sparkcord_referral_code') || ''; } catch (_) { return ''; }
-          })();
-          if (refForSpot) params.ref = refForSpot;
-          const claim = await jsonpInvite(params);
-          if (claim && claim.ok && claim.code) showSpot(claim);
-        } catch (_) {
-          if (!inviteClaim) {
-            spotStatus.textContent = 'Spot saving is temporarily unavailable — you can still run /match in Discord.';
-          }
-        }
       }
 
       function flashStatus(message) {
@@ -476,9 +428,9 @@
         codeEl.textContent = code;
         document.title = 'Join SparkCord — Referral ' + code;
         step3.innerHTML =
-          '<strong>Copy your referral code <code>' + code + '</code></strong>, finish building ' +
-          'your profile with <code>/match</code>, then run ' +
-          '<code>/referral code:' + code + '</code> in Discord.';
+          '<strong>Finish building your profile</strong> with the <code>/match code:…</code> ' +
+          'above — it automatically credits your friend <code>' + code + '</code> for ' +
+          '<strong>Lifetime SparkCord+</strong>.
         copyBtn.addEventListener('click', function () {
           copyText(code, 'Referral code copied!').then(function () {
             copyBtn.textContent = 'Copied!';
@@ -530,7 +482,14 @@
           catch (_) { /* cancelled */ }
         });
       }
-      registerInviteSpot();
+      const localSpotCode = inviteCodeForBrowser();
+      let storedSpot = null;
+      try { storedSpot = JSON.parse(localStorage.getItem('sparkcord_invite_claim') || 'null'); } catch (_) {}
+      showSpot({
+        code: localSpotCode,
+        eligible: true,
+        premium_granted: !!(storedSpot && storedSpot.code === localSpotCode && storedSpot.premium_granted)
+      });
     })();
   </script>
 </body>
