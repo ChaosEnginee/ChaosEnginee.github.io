@@ -562,8 +562,9 @@ async function fetchConfigWithRetry() {
 
 function isStandaloneLive() {
   try {
+    if (document.documentElement.getAttribute('data-sparkcord-standalone') === '1') return true;
     const path = window.location.pathname.replace(/\/+$/, '');
-    if (path === '/live.html' || path === '/live') return true;
+    if (path === '/live.html' || path === '/live' || path === '/api/live/standalone') return true;
     const params = new URLSearchParams(window.location.search);
     return params.get('live') === '1' && params.has('handoff');
   } catch (err) {
@@ -571,46 +572,71 @@ function isStandaloneLive() {
   }
 }
 
+function standaloneLaunchParams() {
+  const params = new URLSearchParams(window.location.search);
+  const docEl = document.documentElement;
+  const code = String(
+    params.get('handoff') ||
+    (docEl && docEl.getAttribute('data-handoff')) ||
+    ''
+  ).trim();
+  const consent = params.get('consent') === '1' || (docEl && docEl.getAttribute('data-consent') === '1');
+  return { code, consent };
+}
+
+function notifyStandaloneParentReady() {
+  try {
+    if (window.parent && window.parent !== window) {
+      window.parent.postMessage({ type: 'sparkcord-standalone-ready' }, '*');
+    }
+  } catch (err) {
+    /* parent may not be reachable in some webviews */
+  }
+}
+
+async function enterStandaloneWithCachedToken(consent) {
+  const cached = loadCachedToken();
+  if (!cached) return false;
+  state.token = cached;
+  try {
+    const me = await apiJson('/api/me');
+    state.me = me;
+    if (!me.age_verified) {
+      state.token = null;
+      cacheToken(null);
+      hideIntroNow();
+      showError('Age confirmation required', 'Confirm you are 18 or older in Discord before using SparkCord Live.');
+      return true;
+    }
+    if (!me.has_profile) {
+      state.token = null;
+      cacheToken(null);
+      hideIntroNow();
+      showError('SparkCord profile required', 'Build your SparkCord profile in Discord before using SparkCord Live.');
+      return true;
+    }
+    showScreen('live-screen');
+    hideIntroNow();
+    await openLiveScreen();
+    if (consent) {
+      const consentBox = $('live-consent-check');
+      if (consentBox) consentBox.checked = true;
+    }
+    updateLiveStartButton();
+    return true;
+  } catch (err) {
+    state.token = null;
+    cacheToken(null);
+    return false;
+  }
+}
+
 async function bootStandaloneLive() {
   state.standaloneLive = true;
   showScreen('loading');
-  const params = new URLSearchParams(window.location.search);
-  const code = String(params.get('handoff') || '').trim();
+  const { code, consent } = standaloneLaunchParams();
   if (!code) {
-    const cached = loadCachedToken();
-    if (cached) {
-      state.token = cached;
-      try {
-        const me = await apiJson('/api/me');
-        state.me = me;
-        if (!me.age_verified) {
-          state.token = null;
-          cacheToken(null);
-          hideIntroNow();
-          showError('Age confirmation required', 'Confirm you are 18 or older in Discord before using SparkCord Live.');
-          return;
-        }
-        if (!me.has_profile) {
-          state.token = null;
-          cacheToken(null);
-          hideIntroNow();
-          showError('SparkCord profile required', 'Build your SparkCord profile in Discord before using SparkCord Live.');
-          return;
-        }
-        showScreen('live-screen');
-        hideIntroNow();
-        await openLiveScreen();
-        if (params.get('consent') === '1') {
-          const consent = $('live-consent-check');
-          if (consent) consent.checked = true;
-        }
-        updateLiveStartButton();
-        return;
-      } catch (err) {
-        state.token = null;
-        cacheToken(null);
-      }
-    }
+    if (await enterStandaloneWithCachedToken(consent)) return;
     hideIntroNow();
     showError('Open SparkCord Live from Discord', 'This Live camera page needs a fresh link from the SparkCord Activity.');
     return;
@@ -624,16 +650,18 @@ async function bootStandaloneLive() {
     cacheToken(data.token);
     state.me = Object.assign({ age_verified: true, has_profile: true }, data.profile || {});
     try {
-      const clean = params.get('consent') === '1' ? '/live.html?consent=1' : '/live.html';
+      const cleanPath = window.location.pathname === '/api/live/standalone' ? '/api/live/standalone' : '/live.html';
+      const clean = consent ? `${cleanPath}?consent=1` : cleanPath;
       window.history.replaceState(null, '', clean);
     } catch (err) {
-      /* history may be restricted in some webviews */
+      /* history may be restricted in about:srcdoc iframes */
     }
+    notifyStandaloneParentReady();
     showScreen('live-screen');
     hideIntroNow();
     await openLiveScreen();
-    const consent = $('live-consent-check');
-    if (consent && params.get('consent') === '1') consent.checked = true;
+    const consentBox = $('live-consent-check');
+    if (consentBox && consent) consentBox.checked = true;
     updateLiveStartButton();
   } catch (err) {
     hideIntroNow();
@@ -3637,7 +3665,8 @@ async function openLiveInBrowser() {
       json: { fingerprint: getDeviceFingerprint() },
       timeoutMs: 15000,
     });
-    const url = new URL('/live.html', window.location.origin);
+    const standalonePath = /(^|\.)discordsays\.com$/i.test(window.location.hostname) ? '/standalone.html' : '/live.html';
+    const url = new URL(standalonePath, window.location.origin);
     url.searchParams.set('handoff', data.code);
     url.searchParams.set('consent', '1');
     const opened = await openLink(url.toString());
