@@ -182,6 +182,14 @@
       background: linear-gradient(135deg, rgba(255, 79, 154, 0.12), rgba(124, 58, 237, 0.12));
       border: 1px solid rgba(255, 255, 255, 0.1);
     }
+    .spot-card {
+      margin-top: 14px; padding: 15px 14px 14px; border-radius: 16px; text-align: left;
+      background: linear-gradient(135deg, rgba(52, 211, 153, 0.12), rgba(124, 58, 237, 0.12));
+      border: 1px solid rgba(52, 211, 153, 0.35);
+    }
+    .spot-card.waitlist { border-color: rgba(255, 255, 255, 0.18); opacity: 0.92; }
+    .spot-status { min-height: 18px; margin-top: 7px; font-size: 12px; font-weight: 700; color: #c7f9e8; }
+    .spot-code { letter-spacing: 0.08em; }
     .share-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
     .share-title { font-size: 13.5px; font-weight: 800; color: #fff; }
     .share-note { font-size: 11.5px; line-height: 1.45; color: var(--muted); margin: 0 0 11px; }
@@ -234,6 +242,19 @@
       ➕ Add SparkCord to Discord
     </a>
 
+    <div class="spot-card hidden" id="spot-card">
+      <div class="share-head">
+        <div class="share-title">🎟️ Your early-supporter spot</div>
+        <span class="age-chip" id="spot-seat">—</span>
+      </div>
+      <p class="share-note" id="spot-note">Your spot is saved. Copy your code and use it with <code>/match</code> in Discord.</p>
+      <div class="code-row">
+        <span class="code spot-code" id="spot-code">—</span>
+        <button class="copy-btn" id="spot-copy" type="button">Copy code</button>
+      </div>
+      <div class="spot-status" id="spot-status" role="status" aria-live="polite"></div>
+    </div>
+
     <ol class="steps">
       <li>
         <span class="num">1</span>
@@ -241,7 +262,7 @@
       </li>
       <li>
         <span class="num">2</span>
-        <span><strong>Run <code>/match</code></strong> in Discord and tap <strong>✍️ Build my profile</strong>.</span>
+        <span id="step-2"><strong>Run <code>/match</code></strong> in Discord and tap <strong>✍️ Build my profile</strong>.</span>
       </li>
       <li>
         <span class="num">3</span>
@@ -309,6 +330,124 @@
       let shareText = '💘 Find your spark on SparkCord — anonymous matching inside Discord. 18+. First 50 signups get 1 month of SparkCord+.' +
         ' Build a profile, add a profile song, and match privately.';
       let shareLink = genericUrl;
+
+      const API_BASE = 'https://sparkcord-activity-api.loca.lt';
+      const spotCard = document.getElementById('spot-card');
+      const spotSeat = document.getElementById('spot-seat');
+      const spotCode = document.getElementById('spot-code');
+      const spotNote = document.getElementById('spot-note');
+      const spotStatus = document.getElementById('spot-status');
+      const spotCopy = document.getElementById('spot-copy');
+      const step2 = document.getElementById('step-2');
+      let inviteClaim = null;
+      let inviteCode = '';
+      try {
+        const stored = JSON.parse(localStorage.getItem('sparkcord_invite_claim') || 'null');
+        if (stored && typeof stored.code === 'string' && stored.code) inviteClaim = stored;
+      } catch (_) {}
+
+      function showSpot(claim) {
+        if (!claim || !claim.code) return;
+        inviteClaim = claim;
+        inviteCode = claim.code;
+        spotCard.classList.remove('hidden');
+        spotCard.classList.toggle('waitlist', !claim.eligible);
+        spotSeat.textContent = claim.eligible
+          ? ('Spot #' + claim.seat + ' / ' + claim.limit)
+          : 'Waitlist';
+        spotCode.textContent = claim.code;
+        if (claim.premium_granted) {
+          spotNote.innerHTML =
+            '✅ <strong>SparkCord+ is active on your account.</strong> Your early-supporter reward was applied.';
+        } else if (claim.eligible) {
+          spotNote.innerHTML =
+            'Your spot is saved in SparkCord. Copy this code and run ' +
+            '<code>/match code:' + claim.code + '</code> in Discord to activate ' +
+            '<strong>1 month of SparkCord+</strong> when you finish your profile.';
+        } else {
+          spotNote.innerHTML =
+            'The first 50 early-supporter spots are claimed, but your profile can still ' +
+            'unlock <strong>Lifetime SparkCord+</strong> by inviting a friend.';
+        }
+        if (step2) {
+          step2.innerHTML = claim.eligible || claim.premium_granted
+            ? '<strong>Run <code>/match code:' + claim.code + '</code></strong> in Discord and tap <strong>✍️ Build my profile</strong> to activate your reward.'
+            : '<strong>Run <code>/match</code></strong> in Discord and tap <strong>✍️ Build my profile</strong>.';
+        }
+        if (claim.eligible && !claim.premium_granted) {
+          spotStatus.textContent = claim.slots_left > 0
+            ? (claim.slots_left + ' of ' + claim.limit + ' early-supporter spots left')
+            : 'You hold one of the final early-supporter spots!';
+        } else if (claim.premium_granted) {
+          spotStatus.textContent = 'Early-supporter reward applied ✓';
+        } else {
+          spotStatus.textContent = '';
+        }
+        try { localStorage.setItem('sparkcord_invite_claim', JSON.stringify(claim)); } catch (_) {}
+      }
+      if (inviteClaim) showSpot(inviteClaim);
+
+      if (spotCopy) {
+        spotCopy.addEventListener('click', function () {
+          if (!inviteCode) return;
+          copyText(inviteCode, 'Invite code copied!').then(function () {
+            spotCopy.textContent = 'Copied!';
+            setTimeout(function () { spotCopy.textContent = 'Copy code'; }, 1800);
+          });
+        });
+      }
+
+      function inviteVisitorId() {
+        let vid = '';
+        try { vid = localStorage.getItem('sparkcord_invite_visitor') || ''; } catch (_) {}
+        if (!vid) {
+          vid = (window.crypto && crypto.randomUUID)
+            ? crypto.randomUUID()
+            : ('v' + Date.now().toString(36) + Math.random().toString(36).slice(2, 12));
+          try { localStorage.setItem('sparkcord_invite_visitor', vid); } catch (_) {}
+        }
+        return vid;
+      }
+
+      function jsonpInvite(params) {
+        return new Promise(function (resolve, reject) {
+          const cb = '__sparkcordInvite' + Date.now().toString(36) + Math.floor(Math.random() * 100000);
+          const script = document.createElement('script');
+          let done = false;
+          function cleanup() {
+            if (done) return;
+            done = true;
+            try { delete window[cb]; } catch (_) { window[cb] = undefined; }
+            if (script.parentNode) script.parentNode.removeChild(script);
+          }
+          window[cb] = function (data) {
+            cleanup();
+            resolve(data);
+          };
+          script.onerror = function () { cleanup(); reject(new Error('invite api unavailable')); };
+          const qs = new URLSearchParams(params);
+          qs.set('callback', cb);
+          script.src = API_BASE + '/api/invite/signup?' + qs.toString();
+          document.head.appendChild(script);
+          setTimeout(function () { cleanup(); reject(new Error('invite api timeout')); }, 9000);
+        });
+      }
+
+      async function registerInviteSpot() {
+        try {
+          const params = { visitor: inviteVisitorId(), source: 'invite' };
+          const refForSpot = code || (function () {
+            try { return localStorage.getItem('sparkcord_referral_code') || ''; } catch (_) { return ''; }
+          })();
+          if (refForSpot) params.ref = refForSpot;
+          const claim = await jsonpInvite(params);
+          if (claim && claim.ok && claim.code) showSpot(claim);
+        } catch (_) {
+          if (!inviteClaim) {
+            spotStatus.textContent = 'Spot saving is temporarily unavailable — you can still run /match in Discord.';
+          }
+        }
+      }
 
       function flashStatus(message) {
         shareStatus.textContent = message;
@@ -391,6 +530,7 @@
           catch (_) { /* cancelled */ }
         });
       }
+      registerInviteSpot();
     })();
   </script>
 </body>
