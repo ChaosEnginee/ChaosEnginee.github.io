@@ -32,6 +32,7 @@ const state = {
   ownProfileProfile: null,
   pendingDeleteChatId: null,
   deviceFingerprint: null,
+  standaloneLive: false,
 };
 
 const audioPlayer = {
@@ -504,6 +505,9 @@ async function apiFetch(path, opts = {}, allowRetry = true) {
     }
     throw err;
   }
+  if (resp.status === 401 && state.standaloneLive) {
+    return resp;
+  }
   if (resp.status === 401 && allowRetry && path !== '/api/session') {
     cacheToken(null);
     state.token = null;
@@ -556,7 +560,93 @@ async function fetchConfigWithRetry() {
   throw lastErr || timeoutError('SparkCord’s Activity API did not respond.');
 }
 
+function isStandaloneLive() {
+  try {
+    const path = window.location.pathname.replace(/\/+$/, '');
+    if (path === '/live.html' || path === '/live') return true;
+    const params = new URLSearchParams(window.location.search);
+    return params.get('live') === '1' && params.has('handoff');
+  } catch (err) {
+    return false;
+  }
+}
+
+async function bootStandaloneLive() {
+  state.standaloneLive = true;
+  showScreen('loading');
+  const params = new URLSearchParams(window.location.search);
+  const code = String(params.get('handoff') || '').trim();
+  if (!code) {
+    const cached = loadCachedToken();
+    if (cached) {
+      state.token = cached;
+      try {
+        const me = await apiJson('/api/me');
+        state.me = me;
+        if (!me.age_verified) {
+          state.token = null;
+          cacheToken(null);
+          hideIntroNow();
+          showError('Age confirmation required', 'Confirm you are 18 or older in Discord before using SparkCord Live.');
+          return;
+        }
+        if (!me.has_profile) {
+          state.token = null;
+          cacheToken(null);
+          hideIntroNow();
+          showError('SparkCord profile required', 'Build your SparkCord profile in Discord before using SparkCord Live.');
+          return;
+        }
+        showScreen('live-screen');
+        hideIntroNow();
+        await openLiveScreen();
+        if (params.get('consent') === '1') {
+          const consent = $('live-consent-check');
+          if (consent) consent.checked = true;
+        }
+        updateLiveStartButton();
+        return;
+      } catch (err) {
+        state.token = null;
+        cacheToken(null);
+      }
+    }
+    hideIntroNow();
+    showError('Open SparkCord Live from Discord', 'This Live camera page needs a fresh link from the SparkCord Activity.');
+    return;
+  }
+  try {
+    const data = await apiJson('/api/live/handoff/exchange', {
+      method: 'GET',
+      json: { code, fingerprint: getDeviceFingerprint() },
+    });
+    state.token = data.token;
+    cacheToken(data.token);
+    state.me = Object.assign({ age_verified: true, has_profile: true }, data.profile || {});
+    try {
+      const clean = params.get('consent') === '1' ? '/live.html?consent=1' : '/live.html';
+      window.history.replaceState(null, '', clean);
+    } catch (err) {
+      /* history may be restricted in some webviews */
+    }
+    showScreen('live-screen');
+    hideIntroNow();
+    await openLiveScreen();
+    const consent = $('live-consent-check');
+    if (consent && params.get('consent') === '1') consent.checked = true;
+    updateLiveStartButton();
+  } catch (err) {
+    hideIntroNow();
+    if (handleLiveConnectError(err)) return;
+    showError('Live camera tab could not start', err.message || 'Go back to Discord and open the Live camera tab again.');
+  }
+}
+
 async function boot() {
+  if (isStandaloneLive()) {
+    await bootStandaloneLive();
+    return;
+  }
   const seq = ++bootSeq;
   showScreen('loading');
 
@@ -1299,20 +1389,24 @@ function safeExternalUrl(url) {
 
 async function openLink(url) {
   const safeUrl = safeExternalUrl(url);
-  if (!safeUrl) return;
-  if (safeUrl.startsWith('http://')) return;
+  if (!safeUrl) return false;
+  let parsed = null;
+  try { parsed = new URL(safeUrl); } catch { return false; }
+  const isLocal = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+  if (parsed.protocol === 'http:' && !isLocal) return false;
   try {
     if (state.sdk && state.sdk.commands && state.sdk.commands.openExternalLink) {
       await state.sdk.commands.openExternalLink({ url: safeUrl });
-      return;
+      return true;
     }
   } catch (err) {
     console.warn('openExternalLink failed; trying window.open.', err);
   }
   try {
-    window.open(safeUrl, '_blank', 'noopener,noreferrer');
+    const opened = window.open(safeUrl, '_blank', 'noopener,noreferrer');
+    return !!opened;
   } catch {
-    /* noop */
+    return false;
   }
 }
 
@@ -3461,6 +3555,8 @@ async function openLiveScreen() {
   $('live-consent')?.classList.remove('hidden');
   $('live-stage')?.classList.add('hidden');
   showLiveConsentError('');
+  showLiveExternalStatus('');
+  showLiveExternalOption(isEmbeddedActivity() && !state.standaloneLive);
   $('live-ban-modal')?.classList.add('hidden');
   live.allowed = true;
   updateLiveStartButton();
@@ -3469,21 +3565,98 @@ async function openLiveScreen() {
   updateLiveStartButton();
 }
 
+function isEmbeddedActivity() {
+  try {
+    return window.self !== window.top;
+  } catch (err) {
+    return true;
+  }
+}
+
+function showLiveExternalOption(show) {
+  const btn = $('live-external-btn');
+  if (!btn) return;
+  btn.classList.toggle('hidden', !show);
+  const back = $('live-back');
+  if (back) back.classList.toggle('hidden', !!state.standaloneLive);
+}
+
+function showLiveExternalStatus(message) {
+  const el = $('live-external-status');
+  if (!el) return;
+  if (!message) {
+    el.textContent = '';
+    el.classList.add('hidden');
+    return;
+  }
+  el.textContent = message;
+  el.classList.remove('hidden');
+}
+
 function liveMediaErrorMessage(err) {
   const name = (err && err.name) || '';
   if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') {
-    return 'Camera and microphone permission was blocked. Allow camera/mic access for this Activity (or in your browser site settings for Discord) and try again.';
+    if (isEmbeddedActivity() && !state.standaloneLive) {
+      return 'Discord blocks camera and microphone access inside Activity windows. Tap “Open camera in browser tab” below to continue securely in your browser with the same SparkCord account.';
+    }
+    return 'Camera and microphone permission was blocked. Allow camera/mic access in your browser’s site settings for this page and try again.';
   }
   if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
     return 'No camera was found. Connect a camera, then try again.';
   }
   if (name === 'NotReadableError' || name === 'TrackStartError') {
-    return 'Your camera is busy in another app or blocked by Discord. Close other camera apps and try again.';
+    return 'Your camera is busy in another app or blocked by your browser. Close other camera apps and try again.';
   }
   if (name === 'NotSupportedError') {
-    return (err && err.message) || 'Camera access is not supported in this embedded window.';
+    if (isEmbeddedActivity() && !state.standaloneLive) {
+      return 'Camera access is not available inside Discord Activity windows. Tap “Open camera in browser tab” below to continue securely in your browser.';
+    }
+    return (err && err.message) || 'Camera access is not supported in this window.';
   }
   return `Could not start your camera: ${(err && err.message) || 'unknown error'}`;
+}
+
+async function openLiveInBrowser() {
+  const consent = $('live-consent-check');
+  if (!consent || !consent.checked) {
+    showLiveConsentError('Confirm you’re 18 or older and agree to the Live safety rules first.');
+    return;
+  }
+  const btn = $('live-external-btn');
+  const originalLabel = btn ? btn.textContent : '🎥 Open camera in browser tab';
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Preparing browser tab…';
+  }
+  showLiveExternalStatus('');
+  showLiveConsentError('');
+  try {
+    if (!state.token) await establishSession();
+    const data = await apiJson('/api/live/handoff', {
+      method: 'GET',
+      json: { fingerprint: getDeviceFingerprint() },
+      timeoutMs: 15000,
+    });
+    const url = new URL('/live.html', window.location.origin);
+    url.searchParams.set('handoff', data.code);
+    url.searchParams.set('consent', '1');
+    const opened = await openLink(url.toString());
+    if (!opened) {
+      showLiveConsentError('Could not open a browser tab. Allow popups for this Activity or tap the button again.');
+      return;
+    }
+    showLiveExternalStatus(
+      'Opened SparkCord Live in your browser. Switch to the new tab to turn on your camera and match — you can leave this Activity open.'
+    );
+  } catch (err) {
+    if (handleLiveConnectError(err)) return;
+    showLiveConsentError(err.message || 'Could not prepare the browser Live tab — try again.');
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = originalLabel || '🎥 Open camera in browser tab';
+    }
+  }
 }
 
 async function acquireLiveMedia() {
@@ -3563,6 +3736,7 @@ async function startSparkLive() {
     stream = await acquireLiveMedia();
   } catch (err) {
     live.starting = false;
+    if (isEmbeddedActivity() && !state.standaloneLive) showLiveExternalOption(true);
     showLiveConsentError(liveMediaErrorMessage(err));
     updateLiveStartButton();
     return;
@@ -4578,6 +4752,7 @@ async function stopLive(opts = {}) {
   if (live.stopping) return;
   const toDeck = opts.toDeck !== false;
   const sendLeave = opts.sendLeave !== false;
+  const keepLiveScreen = !!opts.keepLiveScreen && !!state.standaloneLive;
   live.stopping = true;
   live.leaving = true;
   const wasStarted = live.started && !live.ended;
@@ -4637,8 +4812,13 @@ async function stopLive(opts = {}) {
   $('live-stage')?.classList.add('hidden');
   $('live-consent')?.classList.remove('hidden');
   if (toDeck) {
-    hideLiveScreen();
-    $('live-policy-modal')?.classList.add('hidden');
+    if (!keepLiveScreen) {
+      hideLiveScreen();
+      $('live-policy-modal')?.classList.add('hidden');
+    } else {
+      live.screenOpen = true;
+      $('live-screen')?.classList.remove('hidden');
+    }
   }
   const consent = $('live-consent-check');
   if (consent) consent.checked = false;
@@ -4653,6 +4833,10 @@ async function stopLive(opts = {}) {
 
 async function leaveLiveToDeck() {
   if (live.stopping) return;
+  if (state.standaloneLive) {
+    await stopLive({ toDeck: true, keepLiveScreen: true });
+    return;
+  }
   await stopLive({ toDeck: true });
 }
 
@@ -4665,6 +4849,7 @@ function wireLiveEvents() {
     updateLiveStartButton();
   });
   $('live-start')?.addEventListener('click', () => { startSparkLive(); });
+  $('live-external-btn')?.addEventListener('click', () => { openLiveInBrowser(); });
   $('live-next')?.addEventListener('click', () => { skipLiveStranger(); });
   $('live-report')?.addEventListener('click', () => { openLiveReportModal(); });
   $('live-mute')?.addEventListener('click', () => { toggleLiveMute(); });
