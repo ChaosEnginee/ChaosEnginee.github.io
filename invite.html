@@ -3,15 +3,29 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Join SparkCord — Referral Invite</title>
-  <meta name="description" content="Add SparkCord to Discord and create your profile to unlock your referral reward." />
+  <meta name="theme-color" content="#0b0618" />
+  <title>Join SparkCord — Find your spark</title>
+  <meta name="description" content="SparkCord is anonymous matching inside Discord. Build a profile, add a profile song, match privately, and claim your OG @username. 18+ only. First 50 signups get 1 month of SparkCord+." />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="SparkCord" />
+  <meta property="og:title" content="SparkCord — Find your spark." />
+  <meta property="og:description" content="Anonymous matching inside Discord. Profile cards, profile songs, private chats, OG usernames. 18+. First 50 signups get 1 month of SparkCord+." />
+  <meta property="og:image" content="https://chaosenginee.github.io/og-card.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:url" content="https://chaosenginee.github.io/invite.html" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="SparkCord — Find your spark." />
+  <meta name="twitter:description" content="Anonymous matching inside Discord. Profile cards, profile songs, private chats. 18+. First 50 signups get 1 month of SparkCord+." />
+  <meta name="twitter:image" content="https://chaosenginee.github.io/og-card.png" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='24' fill='%23ec4899'/%3E%3Ctext y='.9em' x='50%25' text-anchor='middle' font-size='62'%3E%F0%9F%92%98%3C/text%3E%3C/svg%3E" />
   <style>
     :root {
       color-scheme: dark;
       --bg: #0b0614;
-      --card: rgba(24, 14, 40, 0.92);
+      --card: rgba(24, 14, 40, 0.9);
       --border: rgba(236, 72, 153, 0.28);
-      --pink: #ec4899;
+      --pink: #ff4f9a;
       --purple: #7c3aed;
       --text: #f8f5ff;
       --muted: #c4b5d9;
@@ -20,67 +34,95 @@
     * { box-sizing: border-box; }
     html, body { margin: 0; min-height: 100%; }
     body {
-      font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+      font-family: 'Quicksand', Inter, system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif;
       color: var(--text);
       background:
-        radial-gradient(circle at 15% 12%, rgba(236, 72, 153, 0.28), transparent 38%),
-        radial-gradient(circle at 85% 88%, rgba(124, 58, 237, 0.32), transparent 42%),
+        radial-gradient(circle at 15% 8%, rgba(236, 72, 153, 0.26), transparent 36%),
+        radial-gradient(circle at 88% 88%, rgba(124, 58, 237, 0.32), transparent 42%),
         linear-gradient(160deg, #090411 0%, #140923 52%, #1b0c2b 100%);
       display: flex;
       align-items: center;
       justify-content: center;
-      padding: 28px 16px;
+      padding: 28px 16px 44px;
     }
     .card {
-      width: min(620px, 100%);
+      width: min(640px, 100%);
       background: var(--card);
       border: 1px solid var(--border);
-      border-radius: 24px;
+      border-radius: 26px;
       box-shadow: 0 24px 70px rgba(0, 0, 0, 0.5), 0 0 50px rgba(236, 72, 153, 0.08);
-      padding: 34px 28px 30px;
+      padding: 32px 26px 26px;
       text-align: center;
       backdrop-filter: blur(12px);
     }
+    .brand-row {
+      display: flex; align-items: center; justify-content: center; gap: 10px;
+      margin-bottom: 14px;
+      font-size: 12px; font-weight: 800; letter-spacing: 0.18em; color: #e8d9ff;
+    }
+    .brand-dot {
+      display: inline-flex; align-items: center; justify-content: center;
+      width: 30px; height: 30px; border-radius: 10px; font-size: 17px;
+      background: linear-gradient(135deg, var(--pink), var(--purple));
+      box-shadow: 0 8px 20px rgba(236, 72, 153, 0.35);
+    }
+    .age-chip {
+      padding: 4px 9px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.18);
+      background: rgba(255, 255, 255, 0.06); font-size: 10px; letter-spacing: 0.08em; color: #ffd9ea;
+    }
     .logo {
-      width: 68px;
-      height: 68px;
-      border-radius: 20px;
-      margin: 0 auto 18px;
+      width: 70px;
+      height: 70px;
+      border-radius: 22px;
+      margin: 0 auto 16px;
       display: grid;
       place-items: center;
       font-size: 34px;
       background: linear-gradient(135deg, var(--pink), var(--purple));
       box-shadow: 0 12px 30px rgba(236, 72, 153, 0.35);
     }
-    h1 { margin: 0 0 10px; font-size: clamp(27px, 5vw, 38px); line-height: 1.12; }
-    .subtitle { color: var(--muted); line-height: 1.55; margin: 0 auto 22px; max-width: 500px; font-size: 15px; }
+    h1 { margin: 0 0 10px; font-size: clamp(30px, 6vw, 44px); line-height: 1.05; letter-spacing: -0.03em; }
+    h1 .spark {
+      background: linear-gradient(100deg, #ff8fc7, #ff4f9a 46%, #ffb86c);
+      -webkit-background-clip: text; background-clip: text; color: transparent;
+    }
+    .subtitle { color: var(--muted); line-height: 1.55; margin: 0 auto 20px; max-width: 500px; font-size: 14.5px; }
+    .subtitle strong { color: #fff; }
     .code-box {
-      margin: 0 0 22px;
-      padding: 16px;
+      margin: 0 0 18px;
+      padding: 14px;
       border-radius: 16px;
       border: 1px dashed rgba(236, 72, 153, 0.55);
       background: rgba(236, 72, 153, 0.08);
     }
-    .code-label { color: var(--muted); font-size: 12px; letter-spacing: 0.11em; text-transform: uppercase; margin-bottom: 8px; }
+    .code-label { color: var(--muted); font-size: 11px; letter-spacing: 0.11em; text-transform: uppercase; margin-bottom: 8px; }
     .code-row { display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap; }
     .code {
       font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      font-size: clamp(18px, 4vw, 24px);
+      font-size: clamp(18px, 4vw, 23px);
       font-weight: 700;
       color: #fbcfe8;
       word-break: break-all;
       user-select: all;
     }
-    .copy-btn {
+    .copy-btn, .share-btn {
       border: 1px solid rgba(255, 255, 255, 0.18);
       background: rgba(255, 255, 255, 0.08);
       color: var(--text);
-      border-radius: 10px;
-      padding: 8px 12px;
+      border-radius: 11px;
+      padding: 9px 13px;
+      font: inherit;
+      font-size: 12.5px;
       font-weight: 700;
       cursor: pointer;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      transition: background 0.15s ease, transform 0.12s ease, border-color 0.15s ease;
     }
-    .copy-btn:hover { background: rgba(255, 255, 255, 0.14); }
+    .copy-btn:hover, .share-btn:hover { background: rgba(255, 255, 255, 0.14); transform: translateY(-1px); }
     .primary-btn {
       display: inline-flex;
       align-items: center;
@@ -99,14 +141,7 @@
       transition: transform 0.15s ease, filter 0.15s ease;
     }
     .primary-btn:hover { transform: translateY(-1px); filter: brightness(1.08); }
-    .steps {
-      margin: 24px 0 0;
-      padding: 0;
-      list-style: none;
-      text-align: left;
-      display: grid;
-      gap: 12px;
-    }
+    .steps { margin: 22px 0 0; padding: 0; list-style: none; text-align: left; display: grid; gap: 10px; }
     .steps li {
       display: flex;
       gap: 12px;
@@ -114,10 +149,10 @@
       background: rgba(255, 255, 255, 0.04);
       border: 1px solid rgba(255, 255, 255, 0.07);
       border-radius: 14px;
-      padding: 12px 14px;
+      padding: 11px 13px;
       color: var(--muted);
       line-height: 1.45;
-      font-size: 14px;
+      font-size: 13.5px;
     }
     .num {
       flex: 0 0 26px;
@@ -132,7 +167,27 @@
       font-weight: 800;
     }
     .steps strong { color: var(--text); }
-    .footnote { color: #9d8ab5; font-size: 12px; margin-top: 20px; line-height: 1.5; }
+    .features {
+      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px;
+      margin-top: 18px; text-align: left;
+    }
+    .feature {
+      padding: 11px 12px; border-radius: 14px;
+      background: rgba(255, 255, 255, 0.035); border: 1px solid rgba(255, 255, 255, 0.07);
+    }
+    .feature-title { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 800; color: #fff; }
+    .feature-desc { margin-top: 4px; font-size: 11.5px; line-height: 1.4; color: var(--muted); }
+    .share-card {
+      margin-top: 18px; padding: 15px 14px 14px; border-radius: 16px; text-align: left;
+      background: linear-gradient(135deg, rgba(255, 79, 154, 0.12), rgba(124, 58, 237, 0.12));
+      border: 1px solid rgba(255, 255, 255, 0.1);
+    }
+    .share-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+    .share-title { font-size: 13.5px; font-weight: 800; color: #fff; }
+    .share-note { font-size: 11.5px; line-height: 1.45; color: var(--muted); margin: 0 0 11px; }
+    .share-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+    .share-status { min-height: 15px; margin-top: 8px; font-size: 11.5px; font-weight: 700; color: #c7f9e8; }
+    .footnote { color: #9d8ab5; font-size: 11.5px; margin-top: 18px; line-height: 1.55; }
     .hidden { display: none !important; }
     code {
       background: rgba(255, 255, 255, 0.08);
@@ -142,12 +197,22 @@
       font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
       font-size: 0.92em;
     }
+    @media (max-width: 460px) {
+      .card { padding: 26px 16px 22px; border-radius: 22px; }
+      .features { grid-template-columns: 1fr; }
+      .share-btns .share-btn { flex: 1 1 calc(50% - 4px); }
+    }
   </style>
 </head>
 <body>
   <main class="card">
+    <div class="brand-row">
+      <span class="brand-dot">💘</span>
+      <span>SPARKCORD</span>
+      <span class="age-chip">18+ ONLY</span>
+    </div>
     <div class="logo" aria-hidden="true">💘</div>
-    <h1>You've got a SparkCord invite</h1>
+    <h1>Find your <span class="spark">spark.</span></h1>
     <p class="subtitle" id="subtitle">
       Add SparkCord to Discord, create your profile, and help your friend unlock
       <strong>Lifetime SparkCord+</strong>. The first 50 sign-ups also get
@@ -159,7 +224,7 @@
       <div class="code-label" id="code-label">Your friend's referral code</div>
       <div class="code-row">
         <span class="code" id="referral-code">—</span>
-        <button class="copy-btn" id="copy-btn" type="button">Copy</button>
+        <button class="copy-btn" id="copy-btn" type="button">Copy code</button>
       </div>
     </div>
 
@@ -184,9 +249,43 @@
       </li>
     </ol>
 
+    <div class="features">
+      <div class="feature">
+        <div class="feature-title">🪪 Anonymous profile cards</div>
+        <div class="feature-desc">Swipe the Spark Deck with a custom card, vibe, and @handle — no real names or Discord usernames shared.</div>
+      </div>
+      <div class="feature">
+        <div class="feature-title">🎵 Profile songs</div>
+        <div class="feature-desc">Put a song on your card with a play button and 30-second previews.</div>
+      </div>
+      <div class="feature">
+        <div class="feature-title">💬 Private matched chats</div>
+        <div class="feature-desc">Mutual likes open a private chat inside the SparkCord Activity.</div>
+      </div>
+      <div class="feature">
+        <div class="feature-title">🏷️ OG @username</div>
+        <div class="feature-desc">Claim a unique uppercase handle before the good ones are gone.</div>
+      </div>
+    </div>
+
+    <div class="share-card">
+      <div class="share-head">
+        <div class="share-title">📣 Share SparkCord</div>
+      </div>
+      <p class="share-note" id="share-note">Know someone who needs a spark? Send your invite link to a friend or your favorite 18+ community.</p>
+      <div class="share-btns">
+        <button class="share-btn" id="share-copy-link" type="button">🔗 Copy link</button>
+        <button class="share-btn" id="share-copy-message" type="button">📋 Copy message</button>
+        <a class="share-btn" id="share-x" href="#" target="_blank" rel="noopener noreferrer">𝕏 Share on X</a>
+        <a class="share-btn" id="share-reddit" href="#" target="_blank" rel="noopener noreferrer">👽 Reddit</a>
+        <button class="share-btn hidden" id="share-native" type="button">📤 Share…</button>
+      </div>
+      <div class="share-status" id="share-status" role="status" aria-live="polite"></div>
+    </div>
+
     <p class="footnote" id="footnote">
       The first 50 SparkCord sign-ups receive 1 month of SparkCord+ — build your Profile, add a Profile Song, and claim your OG Username.
-      Referral rewards are limited to the first 50 eligible SparkCord sign-ups. One reward per friend, one referral per new account.
+      Referral rewards are limited to the first 50 eligible sign-ups. One reward per friend, one referral per new account. 18+ only.
     </p>
   </main>
 
@@ -202,6 +301,36 @@
       const subtitle = document.getElementById('subtitle');
       const footnote = document.getElementById('footnote');
       const step3 = document.getElementById('step-3');
+      const shareNote = document.getElementById('share-note');
+      const shareStatus = document.getElementById('share-status');
+      const shareUrl = window.location.href.split('#')[0];
+      const genericUrl = shareUrl.split('?')[0];
+      const shareTitle = 'SparkCord — Find your spark.';
+      let shareText = '💘 Find your spark on SparkCord — anonymous matching inside Discord. 18+. First 50 signups get 1 month of SparkCord+.' +
+        ' Build a profile, add a profile song, and match privately.';
+      let shareLink = genericUrl;
+
+      function flashStatus(message) {
+        shareStatus.textContent = message;
+        clearTimeout(flashStatus._t);
+        flashStatus._t = setTimeout(function () { shareStatus.textContent = ''; }, 2200);
+      }
+      async function copyText(text, message) {
+        try {
+          await navigator.clipboard.writeText(text);
+          flashStatus(message);
+        } catch (_) {
+          const area = document.createElement('textarea');
+          area.value = text;
+          area.style.position = 'fixed';
+          area.style.opacity = '0';
+          document.body.appendChild(area);
+          area.select();
+          try { document.execCommand('copy'); flashStatus(message); }
+          catch (e) { flashStatus('Select and copy the text manually.'); }
+          document.body.removeChild(area);
+        }
+      }
 
       if (code) {
         try { localStorage.setItem('sparkcord_referral_code', code); } catch (_) {}
@@ -211,20 +340,21 @@
           '<strong>Copy your referral code <code>' + code + '</code></strong>, finish building ' +
           'your profile with <code>/match</code>, then run ' +
           '<code>/referral code:' + code + '</code> in Discord.';
-        copyBtn.addEventListener('click', async function () {
-          try {
-            await navigator.clipboard.writeText(code);
+        copyBtn.addEventListener('click', function () {
+          copyText(code, 'Referral code copied!').then(function () {
             copyBtn.textContent = 'Copied!';
-          } catch (_) {
-            const range = document.createRange();
-            range.selectNodeContents(codeEl);
-            const sel = window.getSelection();
-            sel.removeAllRanges();
-            sel.addRange(range);
-            copyBtn.textContent = 'Select + copy';
-          }
-          setTimeout(function () { copyBtn.textContent = 'Copy'; }, 1800);
+            setTimeout(function () { copyBtn.textContent = 'Copy code'; }, 1800);
+          });
+          const range = document.createRange();
+          range.selectNodeContents(codeEl);
+          const sel = window.getSelection();
+          sel.removeAllRanges();
+          sel.addRange(range);
         });
+        shareLink = shareUrl;
+        shareText = '💘 Find your spark on SparkCord — anonymous matching inside Discord. 18+. First 50 signups get 1 month of SparkCord+.' +
+          ' Build a profile, add a profile song, and match privately. My referral code is ' + code + ' — it will show on the invite page:';
+        shareNote.textContent = 'Send your invite link so friends can use your referral code and earn you Lifetime SparkCord+.';
       } else {
         codeBox.classList.add('hidden');
         subtitle.innerHTML =
@@ -237,7 +367,29 @@
           'If you are among the next 50 sign-ups, run <code>/referral</code> to get your own invite link and spread the word.';
         footnote.textContent =
           'Add SparkCord to any Discord server. First 50 sign-ups receive 1 month of SparkCord+; ' +
-          'referral rewards are limited to the first 50 eligible sign-ups.';
+          'referral rewards are limited to the first 50 eligible sign-ups. 18+ only.';
+      }
+
+      const fullShare = shareText + ' ' + shareLink;
+      const xBtn = document.getElementById('share-x');
+      const redditBtn = document.getElementById('share-reddit');
+      xBtn.href = 'https://twitter.com/intent/tweet?text=' + encodeURIComponent(shareText) +
+        '&url=' + encodeURIComponent(shareLink);
+      redditBtn.href = 'https://www.reddit.com/submit?url=' + encodeURIComponent(shareLink) +
+        '&title=' + encodeURIComponent(shareTitle);
+      document.getElementById('share-copy-link').addEventListener('click', function () {
+        copyText(shareLink, 'Invite link copied!');
+      });
+      document.getElementById('share-copy-message').addEventListener('click', function () {
+        copyText(fullShare, 'Share message copied!');
+      });
+      const nativeBtn = document.getElementById('share-native');
+      if (navigator.share) {
+        nativeBtn.classList.remove('hidden');
+        nativeBtn.addEventListener('click', async function () {
+          try { await navigator.share({ title: shareTitle, text: shareText, url: shareLink }); }
+          catch (_) { /* cancelled */ }
+        });
       }
     })();
   </script>
