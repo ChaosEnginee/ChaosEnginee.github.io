@@ -18,7 +18,7 @@
   <meta name="twitter:title" content="SparkCord — Find your spark." />
   <meta name="twitter:description" content="Anonymous matching inside Discord. Profile cards, profile songs, private chats. 18+. First 50 signups get 1 month of SparkCord+." />
   <meta name="twitter:image" content="https://chaosenginee.github.io/og-card.png" />
-  <link rel="stylesheet" href="/styles.css?v=20261229q" />
+  <link rel="stylesheet" href="/styles.css?v=20261230b" />
 </head>
 <body>
   <div id="app">
@@ -132,6 +132,16 @@
       </div>
     </section>
 
+    <!-- Account restriction / ban -->
+    <section id="banned-screen" class="screen center-screen hidden">
+      <div class="glass-card narrow banned-card">
+        <div class="brand-mark small">🛡️</div>
+        <h2>Access restricted</h2>
+        <p id="banned-message" class="muted"></p>
+        <p id="banned-meta" class="fine-print"></p>
+      </div>
+    </section>
+
     <!-- No profile -->
     <section id="no-profile" class="screen center-screen hidden">
       <div class="glass-card narrow">
@@ -155,6 +165,7 @@
           </div>
         </div>
         <div class="topbar-actions">
+          <button id="btn-live" class="icon-btn live-top-btn" title="SparkCord Live cam" aria-label="SparkCord Live cam">📹<span class="live-top-dot" aria-hidden="true"></span></button>
           <button id="btn-chat" class="icon-btn chat-top-btn" title="Private chats" aria-label="Private chats">💬<span id="chat-badge" class="chat-badge hidden">0</span></button>
           <button id="btn-my-profile" class="icon-btn" title="View and edit my profile" aria-label="View and edit my profile">👤</button>
           <button id="btn-autoplay" class="icon-btn" title="Autoplay profile songs: on" aria-label="Autoplay profile songs: on" aria-pressed="true">🔊</button>
@@ -192,6 +203,99 @@
       </footer>
 
       <div class="deck-footer-note">Swipe left to pass · right to like · 18+ only</div>
+    </section>
+
+    <!-- SparkCord Live (live cam inside the Activity) -->
+    <section id="live-screen" class="screen live-screen hidden" aria-label="SparkCord Live">
+      <div class="live-ambient" aria-hidden="true">
+        <span class="live-glow live-glow-a"></span>
+        <span class="live-glow live-glow-b"></span>
+        <span class="live-glow live-glow-c"></span>
+      </div>
+      <header class="live-topbar">
+        <button id="live-back" class="icon-btn" title="Back to Spark Deck" aria-label="Back to Spark Deck">←</button>
+        <div class="live-brand">
+          <span class="live-brand-dot" aria-hidden="true"></span>
+          <span>SparkCord <strong>Live</strong></span>
+        </div>
+        <div class="live-top-actions">
+          <button id="live-ai-badge" class="live-ai-badge" type="button" title="How live safety works">🛡️ AI safety</button>
+          <button id="live-policy-btn" class="icon-btn" title="Safety &amp; retention policy" aria-label="Safety and retention policy">📜</button>
+        </div>
+      </header>
+
+      <div id="live-consent" class="live-consent">
+        <div class="glass-card narrow live-consent-card">
+          <div class="live-consent-art" aria-hidden="true">📹</div>
+          <div class="live-eyebrow">SPARKCORD LIVE · 18+</div>
+          <h2>Meet a stranger face to face</h2>
+          <p class="muted small">Live cam and voice chat inside Discord. You can skip to the next person at any time, and video is peer-to-peer — SparkCord never records your call.</p>
+          <ul class="live-rules">
+            <li><strong>No nudity or sexual content</strong>, harassment, hate, threats, or anyone under 18.</li>
+            <li>Sampled video frames are checked in memory by AI moderation; <strong>unflagged frames are discarded immediately</strong>.</li>
+            <li>Reports keep a snapshot + chat excerpt for <strong>up to 30 days</strong> (AI flags: 14 days). Suspected underage sexual content is quarantined for escalation.</li>
+            <li>Violations can suspend SparkCord Live or ban your SparkCord Activity access. Bans also cover hashed device/network signals to stop evasion.</li>
+          </ul>
+          <label class="live-consent-check">
+            <input id="live-consent-check" type="checkbox" />
+            <span>I’m 18 or older and agree to the Live safety rules &amp; evidence retention policy.</span>
+          </label>
+          <div id="live-error" class="inline-error hidden"></div>
+          <div class="stack-buttons">
+            <button id="live-start" class="btn btn-primary" type="button" disabled>🎥 Turn on camera &amp; find someone</button>
+          </div>
+          <p class="fine-print">Camera and mic stay on your device. If Discord blocks camera access inside the Activity, your browser will show a permission prompt or an explanation here.</p>
+        </div>
+      </div>
+
+      <div id="live-stage" class="live-stage hidden">
+        <div class="live-shell">
+          <div class="live-video-area">
+            <div class="live-video-wrap remote-wrap">
+              <video id="live-remote" class="live-video live-remote" autoplay playsinline></video>
+              <div id="live-remote-placeholder" class="live-placeholder">
+                <span class="live-placeholder-orb" aria-hidden="true">✨</span>
+                <span>Stranger’s camera will appear here</span>
+              </div>
+              <div class="live-video-badge" id="live-peer-name">Stranger</div>
+            </div>
+            <div class="live-video-wrap local-wrap">
+              <video id="live-local" class="live-video live-local" autoplay playsinline muted></video>
+              <div class="live-local-label">You</div>
+            </div>
+            <div id="live-overlay" class="live-overlay">
+              <div id="live-overlay-spinner" class="spinner"></div>
+              <h3 id="live-overlay-title">Looking for someone…</h3>
+              <p id="live-overlay-text" class="muted">Keep this window open. You’ll connect as soon as someone else is waiting.</p>
+            </div>
+            <div class="live-controls">
+              <button id="live-next" class="round-btn live-next" type="button" title="Skip to next person" aria-label="Skip to next person" disabled>⏭</button>
+              <button id="live-mute" class="round-btn live-mute" type="button" title="Mute microphone" aria-label="Mute microphone" disabled>🎤</button>
+              <button id="live-cam" class="round-btn live-cam" type="button" title="Turn camera off" aria-label="Turn camera off" disabled>📷</button>
+              <button id="live-report" class="round-btn live-report" type="button" title="Report this person" aria-label="Report this person" disabled>🚩</button>
+              <button id="live-leave" class="round-btn danger live-leave" type="button" title="Stop camera &amp; leave" aria-label="Stop camera and leave">✕</button>
+            </div>
+          </div>
+          <aside class="live-side">
+            <div class="live-side-head">
+              <span class="live-status-dot" aria-hidden="true"></span>
+              <div>
+                <div class="live-side-title">Live chat</div>
+                <div id="live-status" class="live-status">Connecting…</div>
+              </div>
+            </div>
+            <div id="live-chat-log" class="live-chat-log" aria-live="polite"></div>
+            <form id="live-chat-form" class="live-chat-form" autocomplete="off">
+              <input id="live-chat-input" class="live-chat-input" maxlength="500" placeholder="Say hi to your stranger…" aria-label="Live chat message" disabled />
+              <button id="live-chat-send" type="submit" class="live-chat-send" disabled>Send</button>
+            </form>
+            <div class="live-safety-note">
+              <span>🛡️ Sampled frames are AI-checked in memory. Reports retain evidence for a limited time.</span>
+              <button id="live-policy-link" type="button" class="link-inline">Policy</button>
+            </div>
+          </aside>
+        </div>
+      </div>
     </section>
 
     <!-- Anonymous match chats -->
@@ -345,8 +449,71 @@
         </div>
       </div>
     </div>
+    <!-- Live report modal -->
+    <div id="live-report-modal" class="modal live-modal hidden" role="dialog" aria-modal="true" aria-labelledby="live-report-title">
+      <div class="modal-card narrow-card">
+        <div class="modal-head">
+          <h2 id="live-report-title">🚩 Report this person</h2>
+          <button id="live-report-close" class="x-btn" type="button" aria-label="Close">✕</button>
+        </div>
+        <p class="muted small">Moderators review every report. We’ll attach a snapshot of their video (if available) and the chat excerpt from this live session when you leave those boxes checked. False reports may be actioned.</p>
+        <label class="live-field">What happened?
+          <select id="live-report-category" class="profile-edit-input">
+            <option value="nudity">Nudity / sexual content</option>
+            <option value="sexual">Sexual behavior</option>
+            <option value="harassment">Harassment</option>
+            <option value="abuse">Abuse / hate</option>
+            <option value="threats">Threats / violence</option>
+            <option value="minor">Underage participant</option>
+            <option value="spam">Spam / scam</option>
+            <option value="other">Something else</option>
+          </select>
+        </label>
+        <label class="live-field">Details for moderators
+          <textarea id="live-report-desc" class="profile-edit-input" rows="3" maxlength="800" placeholder="Tell moderators what happened…"></textarea>
+        </label>
+        <label class="live-consent-check">
+          <input id="live-report-snapshot" type="checkbox" checked />
+          <span id="live-report-snapshot-label">Include a snapshot of their video</span>
+        </label>
+        <label class="live-consent-check">
+          <input id="live-report-transcript" type="checkbox" checked />
+          <span>Include the live chat excerpt from this session</span>
+        </label>
+        <div id="live-report-error" class="inline-error hidden"></div>
+        <div id="live-report-success" class="inline-note hidden"></div>
+        <div class="modal-actions">
+          <button id="live-report-cancel" class="btn btn-ghost" type="button">Cancel</button>
+          <button id="live-report-submit" class="btn btn-danger" type="button">Submit report</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Live policy modal -->
+    <div id="live-policy-modal" class="modal live-modal hidden" role="dialog" aria-modal="true" aria-labelledby="live-policy-title">
+      <div class="modal-card">
+        <div class="modal-head">
+          <h2 id="live-policy-title">📜 Live safety &amp; evidence retention</h2>
+          <button id="live-policy-close" class="x-btn" type="button" aria-label="Close">✕</button>
+        </div>
+        <div id="live-policy-body" class="live-policy-body">Loading…</div>
+      </div>
+    </div>
+
+    <!-- Live ban modal -->
+    <div id="live-ban-modal" class="modal live-modal hidden" role="dialog" aria-modal="true" aria-labelledby="live-ban-title">
+      <div class="modal-card narrow-card">
+        <div class="live-ban-art" aria-hidden="true">🛡️</div>
+        <h2 id="live-ban-title">Access restricted</h2>
+        <p id="live-ban-message" class="muted"></p>
+        <p id="live-ban-meta" class="fine-print"></p>
+        <div class="modal-actions center">
+          <button id="live-ban-ack" class="btn btn-primary" type="button">OK</button>
+        </div>
+      </div>
+    </div>
   </div>
 
-  <script type="module" src="/bundle.js?v=20261229q"></script>
+  <script type="module" src="/bundle.js?v=20261230b"></script>
 </body>
 </html>

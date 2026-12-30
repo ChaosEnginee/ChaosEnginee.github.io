@@ -1,7 +1,7 @@
 import { DiscordSDK } from './sdk/index.mjs';
 
 const $ = (id) => document.getElementById(id);
-const SCREENS = ['loading', 'error', 'age-gate', 'blocked', 'no-profile', 'deck-screen'];
+const SCREENS = ['loading', 'error', 'age-gate', 'blocked', 'banned-screen', 'no-profile', 'deck-screen'];
 
 const state = {
   cfg: null,
@@ -29,7 +29,9 @@ const state = {
   profileModalSeq: 0,
   profileCardUrl: null,
   profilePfpUrl: null,
+  ownProfileProfile: null,
   pendingDeleteChatId: null,
+  deviceFingerprint: null,
 };
 
 const audioPlayer = {
@@ -191,6 +193,24 @@ function showError(title, message) {
   showScreen('error');
 }
 
+function showBannedScreen(message, ban) {
+  const msgEl = $('banned-message');
+  const metaEl = $('banned-meta');
+  if (msgEl) {
+    msgEl.textContent = message || 'Your access to SparkCord is restricted. Appeal by contacting the SparkCord moderation team.';
+  }
+  const parts = [];
+  if (ban && typeof ban === 'object') {
+    if (ban.reason) parts.push(`Reason: ${ban.reason}`);
+    if (ban.category) parts.push(`Category: ${ban.category}`);
+    if (ban.expires_at) parts.push(`Restriction ends: ${ban.expires_at}`);
+    else if (ban.reason || ban.category) parts.push('Duration: permanent');
+    if (ban.ban_id) parts.push(`Ref: ${ban.ban_id}`);
+  }
+  if (metaEl) metaEl.textContent = parts.join(' · ');
+  showScreen('banned-screen');
+}
+
 function showToast(message, ms = 2800) {
   const el = $('toast');
   if (!message) {
@@ -219,14 +239,28 @@ function timeoutError(message) {
 
 async function fetchWithTimeout(url, init = {}, timeoutMs = 10000) {
   const controller = new AbortController();
+  const external = init.signal;
+  const onExternalAbort = () => controller.abort();
+  if (external) {
+    if (external.aborted) controller.abort();
+    else external.addEventListener('abort', onExternalAbort, { once: true });
+  }
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     return await fetch(url, { ...init, signal: controller.signal });
   } catch (err) {
-    if (err && err.name === 'AbortError') throw timeoutError();
+    if (err && err.name === 'AbortError') {
+      if (external && external.aborted) {
+        const abortErr = new Error('Aborted');
+        abortErr.name = 'AbortError';
+        throw abortErr;
+      }
+      throw timeoutError();
+    }
     throw err;
   } finally {
     clearTimeout(timer);
+    if (external) external.removeEventListener('abort', onExternalAbort);
   }
 }
 
@@ -290,9 +324,113 @@ function encodePayload(value) {
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
+function fpHashHex(input) {
+  const str = String(input === undefined || input === null ? '' : input);
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < str.length; i += 1) {
+    const ch = str.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (h1 >>> 0).toString(16).padStart(8, '0') + (h2 >>> 0).toString(16).padStart(8, '0');
+}
+
+function getOrCreateLocalDeviceId() {
+  try {
+    const key = 'sparkcord_device_id';
+    let value = window.localStorage.getItem(key);
+    if (value && /^[a-f0-9]{24,64}$/.test(value)) return value;
+    const bytes = new Uint8Array(16);
+    if (window.crypto && window.crypto.getRandomValues) {
+      window.crypto.getRandomValues(bytes);
+    } else {
+      for (let i = 0; i < bytes.length; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+    }
+    value = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    window.localStorage.setItem(key, value);
+    return value;
+  } catch (err) {
+    return 'storage-unavailable';
+  }
+}
+
+function canvasFingerprintSig() {
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = 240;
+    canvas.height = 64;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return 'no-2d';
+    ctx.textBaseline = 'top';
+    ctx.font = '16px "Arial"';
+    ctx.fillStyle = '#f60';
+    ctx.fillRect(0, 0, 120, 24);
+    ctx.fillStyle = '#069';
+    ctx.fillText('SparkCord Live 🎥 18+', 4, 4);
+    ctx.fillStyle = 'rgba(102, 204, 0, 0.7)';
+    ctx.fillText('SparkCord Live 🎥 18+', 6, 26);
+    ctx.beginPath();
+    ctx.arc(190, 32, 22, 0, Math.PI * 2);
+    ctx.fill();
+    return canvas.toDataURL();
+  } catch (err) {
+    return 'canvas-error';
+  }
+}
+
+function webglFingerprintSig() {
+  try {
+    const canvas = document.createElement('canvas');
+    const gl = canvas.getContext('webgl') || canvas.getContext('experimental-webgl');
+    if (!gl) return 'no-webgl';
+    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+    const vendor = dbg ? gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL) : gl.getParameter(gl.VENDOR);
+    const renderer = dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+    return `${vendor || ''}|${renderer || ''}`;
+  } catch (err) {
+    return 'webgl-error';
+  }
+}
+
+function getDeviceFingerprint() {
+  if (state.deviceFingerprint) return state.deviceFingerprint;
+  const nav = window.navigator || {};
+  let timezone = '';
+  try {
+    timezone = `${Intl.DateTimeFormat().resolvedOptions().timeZone || ''}:${new Date().getTimezoneOffset()}`;
+  } catch (err) {
+    timezone = String(new Date().getTimezoneOffset());
+  }
+  let screenSig = '';
+  try {
+    screenSig = `${window.screen.width}x${window.screen.height}x${window.screen.colorDepth}@${window.devicePixelRatio || 1}`;
+  } catch (err) {
+    screenSig = 'no-screen';
+  }
+  const parts = {
+    ua: fpHashHex(nav.userAgent || ''),
+    plat: fpHashHex(nav.platform || ''),
+    lang: (Array.isArray(nav.languages) ? nav.languages.join(',') : (nav.language || '')).slice(0, 80),
+    tz: fpHashHex(timezone),
+    screen: screenSig,
+    hw: `${nav.hardwareConcurrency || 0}/${nav.deviceMemory || 0}/${nav.maxTouchPoints || 0}`,
+    canvas: fpHashHex(canvasFingerprintSig()),
+    gl: fpHashHex(webglFingerprintSig()),
+    local: getOrCreateLocalDeviceId(),
+  };
+  state.deviceFingerprint = 'v1.' + Object.keys(parts).map((key) => `${key}=${parts[key]}`).join(';').slice(0, 1500);
+  return state.deviceFingerprint;
+}
+
 async function establishSession() {
   const code = await authorizeCode();
-  const body = { instance_id: state.sdk.instanceId };
+  const body = {
+    instance_id: state.sdk.instanceId,
+    fingerprint: getDeviceFingerprint(),
+  };
   if (code) body.code = code;
   // GET with a URL-safe payload avoids the Origin header that localtunnel
   // blocks when Discord's proxy forwards browser POST requests.
@@ -325,6 +463,8 @@ async function establishSession() {
     const err = new Error(payload.error || `Couldn’t start the SparkCord session (HTTP ${resp.status}).`);
     err.code = payload.code;
     err.status = resp.status;
+    err.ban = payload.ban || null;
+    err.data = payload;
     throw err;
   }
   state.token = payload.token;
@@ -343,6 +483,7 @@ async function apiFetch(path, opts = {}, allowRetry = true) {
     headers,
     cache: opts.cache || 'no-store',
   };
+  if (opts.signal) init.signal = opts.signal;
   if (opts.json !== undefined) {
     if (method === 'GET' || method === 'HEAD') {
       const sep = url.includes('?') ? '&' : '?';
@@ -484,7 +625,9 @@ async function boot() {
   } catch (err) {
     if (seq !== bootSeq) return;
     console.error('SparkCord Activity boot failed:', err);
-    if (err.code === 'multi_user' || err.code === 'multi_user_no_oauth') {
+    if (err.code === 'banned') {
+      showBannedScreen(err.message, err.ban || (err.data && err.data.ban));
+    } else if (err.code === 'multi_user' || err.code === 'multi_user_no_oauth') {
       showError('Launch SparkCord privately', err.message);
     } else if (err.code === 'instance_not_found' || err.code === 'session_expired') {
       showError('Activity session expired', err.message || 'Close this Activity and launch it again from Discord.');
@@ -2111,6 +2254,7 @@ async function toggleProfileModalSong(audioUrl, button) {
 function closeProfileModal() {
   state.profileModalSeq += 1;
   state.profileModalChatId = null;
+  state.ownProfileProfile = null;
   stopProfileModalAudio();
   clearProfileCardUrl();
   clearProfilePfpUrl();
@@ -2134,6 +2278,364 @@ function renderProfileModalError(message, retry) {
     wrap.appendChild(retryBtn);
   }
   body.appendChild(wrap);
+}
+
+const PROFILE_BACKGROUND_PRESETS = [
+  { key: 'nebula', label: '🌌 Nebula' },
+  { key: 'sunset', label: '🌅 Sunset' },
+  { key: 'midnight', label: '🌙 Midnight' },
+  { key: 'ocean', label: '🌊 Ocean' },
+  { key: 'rose', label: '🌹 Rose' },
+  { key: 'forest', label: '🌿 Forest' },
+  { key: 'cyber', label: '⚡ Cyber' },
+  { key: 'ember', label: '🔥 Ember' },
+  { key: 'pastel', label: '🍬 Pastel' },
+  { key: 'none', label: '⬛ None (clean card)' },
+];
+
+function profileColorInputValue(value, fallback) {
+  const text = String(value || '').trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(text)) return text;
+  if (/^#[0-9a-fA-F]{3}$/.test(text)) {
+    return `#${text[1]}${text[1]}${text[2]}${text[2]}${text[3]}${text[3]}`;
+  }
+  return fallback;
+}
+
+function makeProfileEditorInput(name, value, options = {}) {
+  const el = document.createElement(options.multiline ? 'textarea' : 'input');
+  if (!options.multiline) el.type = options.type || 'text';
+  el.className = 'profile-edit-input';
+  el.name = name;
+  el.value = String(value === undefined || value === null ? '' : value);
+  if (options.maxLength) el.maxLength = options.maxLength;
+  if (options.placeholder) el.placeholder = options.placeholder;
+  if (options.required) el.required = true;
+  if (options.multiline) el.rows = options.rows || 3;
+  return el;
+}
+
+function makeProfileEditorField(label, input, className = '') {
+  const wrap = makeEl('label', `profile-edit-field${className ? ` ${className}` : ''}`);
+  wrap.appendChild(makeEl('span', 'profile-edit-label', label));
+  wrap.appendChild(input);
+  return wrap;
+}
+
+function buildOwnProfileEditor(profile, seq, options = {}) {
+  const form = makeEl('form', 'profile-editor');
+
+  const heading = makeEl('div', 'profile-edit-heading');
+  const titleWrap = makeEl('div', 'profile-edit-title-wrap');
+  titleWrap.appendChild(makeEl('h3', 'profile-edit-title', '✏️ Edit your profile'));
+  titleWrap.appendChild(
+    makeEl('div', 'profile-edit-sub', 'Changes save to your real profile and refresh the card preview.')
+  );
+  const cancelBtn = makeEl('button', 'btn btn-ghost profile-edit-cancel', 'Cancel');
+  cancelBtn.type = 'button';
+  cancelBtn.addEventListener('click', () => {
+    if (state.ownProfileProfile) renderOwnProfile(state.ownProfileProfile, false);
+  });
+  heading.append(titleWrap, cancelBtn);
+  form.appendChild(heading);
+
+  if (options.notice) {
+    form.appendChild(makeEl('div', 'profile-edit-success', options.notice));
+  }
+  const status = makeEl('div', 'profile-edit-status hidden');
+  status.setAttribute('role', 'alert');
+  form.appendChild(status);
+
+  const textGrid = makeEl('div', 'profile-edit-grid');
+  const basicGrid = makeEl('div', 'profile-edit-grid profile-edit-grid-2');
+  basicGrid.appendChild(
+    makeProfileEditorField(
+      'Display name on your card *',
+      makeProfileEditorInput('display_name', profile.display_name || '', {
+        maxLength: 32, required: true, placeholder: 'What should people call you?',
+      })
+    )
+  );
+  basicGrid.appendChild(
+    makeProfileEditorField(
+      'Profile username (A-Z, 0-9)',
+      makeProfileEditorInput('handle', profile.handle || '', {
+        maxLength: 24, placeholder: '3–20 letters/numbers',
+      })
+    )
+  );
+  basicGrid.appendChild(
+    makeProfileEditorField(
+      'Pronouns',
+      makeProfileEditorInput('pronouns', profile.pronouns || '', {
+        maxLength: 24, placeholder: 'e.g. she/her, he/him, they/them',
+      })
+    )
+  );
+  basicGrid.appendChild(
+    makeProfileEditorField(
+      'Gender',
+      makeProfileEditorInput('gender', profile.gender || '', {
+        maxLength: 24, placeholder: 'woman · man · non-binary · other',
+      })
+    )
+  );
+  textGrid.appendChild(basicGrid);
+  textGrid.appendChild(
+    makeProfileEditorField(
+      'Bio',
+      makeProfileEditorInput('bio', profile.bio || '', {
+        multiline: true, maxLength: 400, rows: 3, placeholder: 'A little about your vibe…',
+      })
+    )
+  );
+  const aboutGrid = makeEl('div', 'profile-edit-grid profile-edit-grid-2');
+  aboutGrid.appendChild(
+    makeProfileEditorField(
+      'Looking for *',
+      makeProfileEditorInput('looking_for', profile.looking_for || '', {
+        maxLength: 100, required: true, placeholder: 'relationship · friends · gaming-buddy',
+      })
+    )
+  );
+  aboutGrid.appendChild(
+    makeProfileEditorField(
+      'Things you love *',
+      makeProfileEditorInput('things_you_love', profile.things_you_love || '', {
+        maxLength: 500, required: true, placeholder: 'music, games, late-night talks',
+      })
+    )
+  );
+  textGrid.appendChild(aboutGrid);
+  textGrid.appendChild(
+    makeProfileEditorField(
+      'Dealbreakers',
+      makeProfileEditorInput('dealbreakers', profile.dealbreakers || '', {
+        multiline: true, maxLength: 500, rows: 2, placeholder: 'e.g. ghosting, bad memes',
+      })
+    )
+  );
+  const anycordLabel = makeEl('label', 'profile-edit-check');
+  const anycordInput = document.createElement('input');
+  anycordInput.type = 'checkbox';
+  anycordInput.name = 'anycord_mode';
+  anycordInput.checked = Boolean(profile.anycord_mode);
+  anycordLabel.append(
+    anycordInput,
+    makeEl('span', '', '🌍 Anychord mode — open to cross-server matches')
+  );
+  textGrid.appendChild(anycordLabel);
+  form.appendChild(makeEl('h4', 'profile-edit-section-title', 'Text & details'));
+  form.appendChild(textGrid);
+
+  // Background controls
+  const bg = profile.background && typeof profile.background === 'object' ? profile.background : {};
+  const bgKey = String(bg.key || '');
+  const bgSelect = document.createElement('select');
+  bgSelect.className = 'profile-edit-input';
+  bgSelect.name = 'background_mode';
+  const keepOpt = document.createElement('option');
+  keepOpt.value = 'keep';
+  keepOpt.textContent = `Keep current${bg.label ? ` — ${profileText(bg.label)}` : ''}`;
+  bgSelect.appendChild(keepOpt);
+  for (const preset of PROFILE_BACKGROUND_PRESETS) {
+    const opt = document.createElement('option');
+    opt.value = preset.key;
+    opt.textContent = preset.label;
+    bgSelect.appendChild(opt);
+  }
+  const customOpt = document.createElement('option');
+  customOpt.value = 'custom';
+  customOpt.textContent = '🎨 Custom colors';
+  bgSelect.appendChild(customOpt);
+  if (bgKey === 'custom') bgSelect.value = 'custom';
+  else if (PROFILE_BACKGROUND_PRESETS.some((p) => p.key === bgKey)) bgSelect.value = bgKey;
+  else bgSelect.value = 'keep';
+
+  const bgColors = Array.isArray(bg.colors) ? bg.colors : [];
+  const color1 = document.createElement('input');
+  color1.type = 'color';
+  color1.className = 'profile-edit-color';
+  color1.name = 'background_color_1';
+  color1.value = profileColorInputValue(bgColors[0], '#7C3AED');
+  const color2 = document.createElement('input');
+  color2.type = 'color';
+  color2.className = 'profile-edit-color';
+  color2.name = 'background_color_2';
+  color2.value = profileColorInputValue(bgColors[1], '#EC4899');
+  const colorRow = makeEl('div', 'profile-edit-colors');
+  colorRow.append(
+    makeEl('span', 'profile-edit-label', 'Custom colors'),
+    color1,
+    makeEl('span', 'profile-edit-color-arrow', '→'),
+    color2
+  );
+  const syncBgColors = () => {
+    colorRow.hidden = bgSelect.value !== 'custom';
+  };
+  bgSelect.addEventListener('change', syncBgColors);
+  syncBgColors();
+  const bgWrap = makeEl('div', 'profile-edit-block');
+  bgWrap.appendChild(makeEl('h4', 'profile-edit-section-title', 'Card background'));
+  bgWrap.appendChild(makeProfileEditorField('Background', bgSelect));
+  bgWrap.appendChild(colorRow);
+  if (bgKey === 'image') {
+    bgWrap.appendChild(
+      makeEl(
+        'div',
+        'profile-edit-hint',
+        'Your current uploaded image stays unless you choose another background. Upload a new image with /background in Discord.'
+      )
+    );
+  }
+  form.appendChild(bgWrap);
+
+  // Profile picture controls
+  const pfpWrap = makeEl('div', 'profile-edit-block');
+  pfpWrap.appendChild(makeEl('h4', 'profile-edit-section-title', 'Profile picture'));
+  const pfpRow = makeEl('div', 'profile-edit-pfp-row');
+  const pfpStatus = makeEl('div', 'profile-edit-hint', 'Keeping your current profile picture.');
+  let pfpAction = 'keep';
+  const discordPfpBtn = makeEl('button', 'profile-edit-chip', '🟣 Use Discord avatar');
+  discordPfpBtn.type = 'button';
+  const removePfpBtn = makeEl('button', 'profile-edit-chip', '🗑 Remove picture');
+  removePfpBtn.type = 'button';
+  removePfpBtn.hidden = !profile.pfp_url;
+  const syncPfp = () => {
+    discordPfpBtn.classList.toggle('active', pfpAction === 'discord');
+    removePfpBtn.classList.toggle('active', pfpAction === 'remove');
+    if (pfpAction === 'discord') {
+      pfpStatus.textContent = 'Will load your Discord avatar when you save.';
+    } else if (pfpAction === 'remove') {
+      pfpStatus.textContent = 'Will remove your profile picture when you save.';
+    } else {
+      pfpStatus.textContent = 'Keeping your current profile picture.';
+    }
+  };
+  discordPfpBtn.addEventListener('click', () => {
+    pfpAction = pfpAction === 'discord' ? 'keep' : 'discord';
+    syncPfp();
+  });
+  removePfpBtn.addEventListener('click', () => {
+    pfpAction = pfpAction === 'remove' ? 'keep' : 'remove';
+    syncPfp();
+  });
+  pfpRow.append(discordPfpBtn, removePfpBtn);
+  pfpWrap.append(pfpRow, pfpStatus);
+  pfpWrap.appendChild(
+    makeEl('div', 'profile-edit-hint', 'To upload a custom image, use /pfp in Discord.')
+  );
+  form.appendChild(pfpWrap);
+
+  // Profile song controls (SparkCord+ only)
+  const canEditSong = Boolean(state.me && state.me.is_premium);
+  const songWrap = makeEl('div', 'profile-edit-block');
+  songWrap.appendChild(makeEl('h4', 'profile-edit-section-title', 'Profile song'));
+  if (!canEditSong) {
+    songWrap.appendChild(
+      makeEl('div', 'profile-edit-hint', '🎵 Profile songs are a SparkCord+ feature. Upgrade with /upgrade in Discord.')
+    );
+  } else {
+    const song = profile.song && typeof profile.song === 'object' ? profile.song : {};
+    const songGrid = makeEl('div', 'profile-edit-grid profile-edit-grid-2');
+    songGrid.appendChild(
+      makeProfileEditorField(
+        'Song title',
+        makeProfileEditorInput('song_title', song.title || '', { maxLength: 80, placeholder: 'e.g. Nightcall' })
+      )
+    );
+    songGrid.appendChild(
+      makeProfileEditorField(
+        'Artist',
+        makeProfileEditorInput('song_artist', song.artist || '', { maxLength: 60, placeholder: 'e.g. Kavinsky' })
+      )
+    );
+    songGrid.appendChild(
+      makeProfileEditorField(
+        'Song link (30s preview)',
+        makeProfileEditorInput('song_link', song.link || '', {
+          maxLength: 500, placeholder: 'https://open.spotify.com/track/...',
+        }),
+        'wide'
+      )
+    );
+    songWrap.appendChild(songGrid);
+    songWrap.appendChild(
+      makeEl('div', 'profile-edit-hint', 'Leave title, artist, and link blank to clear song details. Upload audio with /song in Discord.')
+    );
+  }
+  form.appendChild(songWrap);
+
+  const actions = makeEl('div', 'profile-edit-actions');
+  const saveBtn = makeEl('button', 'btn btn-primary profile-edit-save', 'Save changes');
+  saveBtn.type = 'submit';
+  actions.appendChild(saveBtn);
+  form.appendChild(actions);
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (saveBtn.disabled) return;
+    status.classList.add('hidden');
+    status.classList.remove('error');
+    const fd = new FormData(form);
+    const payload = {
+      display_name: String(fd.get('display_name') || ''),
+      handle: String(fd.get('handle') || ''),
+      pronouns: String(fd.get('pronouns') || ''),
+      gender: String(fd.get('gender') || ''),
+      bio: String(fd.get('bio') || ''),
+      looking_for: String(fd.get('looking_for') || ''),
+      things_you_love: String(fd.get('things_you_love') || ''),
+      dealbreakers: String(fd.get('dealbreakers') || ''),
+      anycord_mode: Boolean(anycordInput.checked),
+      pfp_action: pfpAction,
+    };
+    if (bgSelect.value === 'custom') {
+      payload.background = { mode: 'custom', colors: [color1.value, color2.value] };
+    } else if (bgSelect.value === 'keep') {
+      payload.background = { mode: 'keep' };
+    } else {
+      payload.background = { mode: 'preset', key: bgSelect.value };
+    }
+    if (canEditSong) {
+      payload.song = {
+        title: String(fd.get('song_title') || ''),
+        artist: String(fd.get('song_artist') || ''),
+        link: String(fd.get('song_link') || ''),
+      };
+    }
+    saveBtn.disabled = true;
+    const originalLabel = saveBtn.textContent;
+    saveBtn.textContent = 'Saving…';
+    try {
+      const data = await apiJson('/api/me/profile/update', {
+        method: 'GET',
+        json: payload,
+      });
+      if (seq !== state.profileModalSeq) return;
+      const updated = data.profile || profile;
+      if (state.me) {
+        const prev = state.me.profile && typeof state.me.profile === 'object' ? state.me.profile : {};
+        state.me.profile = {
+          ...prev,
+          handle: updated.handle,
+          display_name: updated.display_name,
+          song: updated.song,
+        };
+      }
+      showToast(data.message || 'Profile updated.');
+      renderOwnProfile(updated, true, data.message || '✓ Profile saved');
+    } catch (err) {
+      if (seq !== state.profileModalSeq) return;
+      status.textContent = (err && err.message) || 'Could not save those profile changes.';
+      status.classList.remove('hidden');
+      status.classList.add('error');
+      saveBtn.disabled = false;
+      saveBtn.textContent = originalLabel;
+    }
+  });
+
+  return form;
 }
 
 function buildProfileCardSongOverlay(profile) {
@@ -2192,13 +2694,25 @@ function buildProfileModalContent(profile, seq, fallbackHandle, options = {}) {
   const displayName = profileText(profile.display_name) || handle;
   const view = makeEl('div', 'profile-view');
   if (ownPreview) {
-    view.appendChild(
+    const banner = makeEl('div', 'profile-preview-banner');
+    banner.appendChild(
       makeEl(
-        'div',
-        'profile-preview-banner',
-        '👀 Preview — this is how other members see your profile: card, song, background, and all.'
+        'span',
+        'profile-preview-banner-text',
+        options.editMode
+          ? '✏️ Editing your profile — what other members see'
+          : '👀 Preview — this is how other members see your profile'
       )
     );
+    if (!options.editMode) {
+      const editBtn = makeEl('button', 'profile-edit-toggle', '✏️ Edit profile');
+      editBtn.type = 'button';
+      editBtn.addEventListener('click', () => {
+        if (state.ownProfileProfile) renderOwnProfile(state.ownProfileProfile, true);
+      });
+      banner.appendChild(editBtn);
+    }
+    view.appendChild(banner);
   }
 
   const bg = profile.background && typeof profile.background === 'object' ? profile.background : {};
@@ -2309,6 +2823,12 @@ function buildProfileModalContent(profile, seq, fallbackHandle, options = {}) {
       );
     }
   })();
+
+  if (ownPreview && options.editMode) {
+    view.appendChild(buildOwnProfileEditor(profile, seq, options));
+    body.appendChild(view);
+    return;
+  }
 
   // Background details
   const bgSection = makeEl('section', 'profile-section');
@@ -2468,13 +2988,33 @@ async function openProfileModal(chatId, handle) {
   }
 }
 
+function renderOwnProfile(profile, editMode = false, notice = '') {
+  stopProfileModalAudio();
+  clearProfileCardUrl();
+  clearProfilePfpUrl();
+  state.profileModalSeq += 1;
+  const seq = state.profileModalSeq;
+  state.profileModalChatId = null;
+  state.ownProfileProfile = profile || {};
+  const handle =
+    profileText(profile && profile.handle) ||
+    (state.me && state.me.profile ? profileText(state.me.profile.handle) : '');
+  buildProfileModalContent(profile || {}, seq, handle, {
+    ownPreview: true,
+    editMode: Boolean(editMode),
+    notice,
+  });
+}
+
 async function openOwnProfileModal() {
   stopProfileSong();
   stopProfileModalAudio();
   clearProfileCardUrl();
+  clearProfilePfpUrl();
   state.profileModalSeq += 1;
   const seq = state.profileModalSeq;
   state.profileModalChatId = null;
+  state.ownProfileProfile = null;
   const modal = $('profile-modal');
   const body = $('profile-modal-body');
   if (!modal || !body) return;
@@ -2486,11 +3026,7 @@ async function openOwnProfileModal() {
   try {
     const data = await apiJson('/api/me/profile');
     if (seq !== state.profileModalSeq) return;
-    const profile = data.profile || {};
-    const handle =
-      profileText(profile.handle) ||
-      (state.me && state.me.profile ? profileText(state.me.profile.handle) : '');
-    buildProfileModalContent(profile, seq, handle, { ownPreview: true });
+    renderOwnProfile(data.profile || {}, false);
   } catch (err) {
     if (seq !== state.profileModalSeq) return;
     if (err.code === 'age') {
@@ -2581,7 +3117,1587 @@ async function confirmDeleteChat() {
   }
 }
 
+/* ---------- SparkCord Live (WebRTC cam + WS/HTTP signaling) ---------- */
+const live = {
+  started: false,
+  starting: false,
+  ended: true,
+  stopping: false,
+  leaving: false,
+  screenOpen: false,
+  allowed: true,
+  aiEnabled: true,
+  policy: null,
+  iceServers: [
+    { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
+  ],
+  frameSampleSeconds: 4,
+  transport: null,
+  wsUnavailable: false,
+  ws: null,
+  clientId: null,
+  pollController: null,
+  pollToken: 0,
+  stream: null,
+  micAvailable: true,
+  camAvailable: true,
+  muted: false,
+  camOff: false,
+  pc: null,
+  pendingIce: [],
+  joined: false,
+  connected: false,
+  roomId: '',
+  peerToken: '',
+  peerName: '',
+  handle: '',
+  role: '',
+  reportable: false,
+  reportSnapshot: null,
+  reportPending: false,
+  reportTimer: null,
+  frameTimer: null,
+  frameKickTimer: null,
+  frameBusy: false,
+  sendChain: Promise.resolve(),
+  uploadSeq: 0,
+  reconnectAttempts: 0,
+  reconnecting: false,
+  reconnectTimer: null,
+};
+
+function liveSetText(id, text) {
+  const el = $(id);
+  if (el) el.textContent = text;
+}
+
+function showLiveConsentError(message) {
+  const el = $('live-error');
+  if (!el) return;
+  if (!message) {
+    el.textContent = '';
+    el.classList.add('hidden');
+    return;
+  }
+  el.textContent = message;
+  el.classList.remove('hidden');
+}
+
+function updateLiveAiBadge() {
+  const el = $('live-ai-badge');
+  if (!el) return;
+  el.textContent = live.aiEnabled ? '🛡️ AI safety on' : '🛡️ AI safety off';
+}
+
+function setLiveOverlay(opts) {
+  const ov = $('live-overlay');
+  if (!ov) return;
+  const show = !!(opts && opts.show);
+  ov.classList.toggle('hidden', !show);
+  if (!show) return;
+  const spinner = opts.spinner !== false;
+  const sp = $('live-overlay-spinner');
+  if (sp) sp.classList.toggle('hidden', !spinner);
+  liveSetText('live-overlay-title', opts.title || '');
+  liveSetText('live-overlay-text', opts.text || '');
+}
+
+function setLiveStatus(text, connected = false) {
+  liveSetText('live-status', text || '');
+  const dot = document.querySelector('.live-status-dot');
+  if (dot) dot.classList.toggle('connected', !!connected);
+}
+
+function clearLiveChat() {
+  const log = $('live-chat-log');
+  if (log) log.textContent = '';
+}
+
+function appendLiveChat(kind, text, tsSeconds) {
+  const log = $('live-chat-log');
+  if (!log) return;
+  const row = makeEl('div', `live-msg ${kind || 'stranger'}`);
+  if (kind !== 'system') {
+    const who = kind === 'self'
+      ? 'You'
+      : (live.peerName ? `@${String(live.peerName).replace(/^@+/, '')}` : 'Stranger');
+    const when = formatChatTime(tsSeconds ? new Date(Number(tsSeconds) * 1000) : new Date());
+    row.appendChild(makeEl('div', 'live-msg-meta', when ? `${who} · ${when}` : who));
+  }
+  row.appendChild(makeEl('div', 'live-msg-bubble', String(text || '')));
+  log.appendChild(row);
+  while (log.children.length > 100) log.removeChild(log.firstElementChild);
+  log.scrollTop = log.scrollHeight;
+}
+
+function updateLiveMediaButtons() {
+  const active = live.started && !live.ended;
+  const mute = $('live-mute');
+  if (mute) {
+    const hasAudio = !!(live.stream && live.stream.getAudioTracks().length);
+    mute.textContent = live.muted ? '🔇' : '🎤';
+    mute.classList.toggle('is-off', !!live.muted);
+    mute.title = live.muted ? 'Unmute microphone' : 'Mute microphone';
+    mute.setAttribute('aria-label', mute.title);
+    mute.setAttribute('aria-pressed', String(!live.muted));
+    mute.disabled = !(active && hasAudio);
+  }
+  const cam = $('live-cam');
+  if (cam) {
+    const hasVideo = !!(live.stream && live.stream.getVideoTracks().length);
+    cam.textContent = live.camOff ? '🚫' : '📷';
+    cam.classList.toggle('is-off', !!live.camOff);
+    cam.title = live.camOff ? 'Turn camera on' : 'Turn camera off';
+    cam.setAttribute('aria-label', cam.title);
+    cam.setAttribute('aria-pressed', String(!live.camOff));
+    cam.disabled = !(active && hasVideo);
+  }
+}
+
+function updateLiveControls() {
+  const active = live.started && !live.ended;
+  const next = $('live-next');
+  if (next) next.disabled = !(active && live.joined);
+  const report = $('live-report');
+  if (report) report.disabled = !(active && live.reportable && !!live.peerToken);
+  const canChat = active && live.connected && !!live.roomId && live.joined;
+  const input = $('live-chat-input');
+  const send = $('live-chat-send');
+  if (input) input.disabled = !canChat;
+  if (send) send.disabled = !canChat;
+  updateLiveMediaButtons();
+}
+
+function updateLiveStartButton() {
+  const btn = $('live-start');
+  const cb = $('live-consent-check');
+  if (!btn) return;
+  if (live.starting) {
+    btn.disabled = true;
+    btn.textContent = 'Starting camera…';
+    return;
+  }
+  btn.textContent = '🎥 Turn on camera & find someone';
+  btn.disabled = !(cb && cb.checked) || live.allowed === false || live.started;
+}
+
+function renderLivePolicy(policy) {
+  const body = $('live-policy-body');
+  if (!body) return;
+  body.textContent = '';
+  if (!policy || typeof policy !== 'object') {
+    body.appendChild(makeEl('p', 'muted small', 'Loading policy…'));
+    return;
+  }
+  body.appendChild(makeEl(
+    'p',
+    'muted small',
+    'SparkCord Live is an 18+ peer-to-peer video chat inside the Discord Activity. Video and live chat are relayed in memory and are not recorded by SparkCord. Sampled frames are checked by automated moderation; unflagged frames are discarded immediately.'
+  ));
+  const rd = policy.retention_days || {};
+  body.appendChild(makeEl('h3', 'live-policy-h', 'Evidence retention schedule'));
+  const grid = makeEl('div', 'live-policy-grid');
+  const rows = [
+    ['Report metadata', rd.report_metadata],
+    ['Report snapshot + chat excerpt', rd.standard_evidence],
+    ['AI-flagged frame evidence', rd.ai_evidence],
+    ['Suspected underage/sexual quarantine', rd.quarantine],
+    ['Closed ban records after expiry', rd.ban_after_expiry],
+    ['Identity hashes (device/IP/UA)', rd.identity_records],
+  ];
+  for (const [label, days] of rows) {
+    if (days === undefined || days === null) continue;
+    const row = makeEl('div', 'live-policy-row');
+    row.appendChild(makeEl('span', 'live-policy-label', label));
+    row.appendChild(makeEl('span', 'live-policy-value', `${days} days`));
+    grid.appendChild(row);
+  }
+  body.appendChild(grid);
+  const principles = Array.isArray(policy.principles) ? policy.principles : [];
+  if (principles.length) {
+    body.appendChild(makeEl('h3', 'live-policy-h', 'How moderation works'));
+    const list = makeEl('ul', 'live-policy-list');
+    for (const line of principles) list.appendChild(makeEl('li', null, String(line)));
+    body.appendChild(list);
+  }
+  if (policy.frame_sample_seconds) {
+    body.appendChild(makeEl(
+      'p',
+      'fine-print',
+      `Frames are sampled about every ${policy.frame_sample_seconds} seconds while you are in a live match.`
+    ));
+  }
+}
+
+async function loadLivePolicy() {
+  try {
+    const data = await apiJson('/api/live/policy');
+    live.policy = data;
+    if (typeof data.ai_enabled === 'boolean') live.aiEnabled = data.ai_enabled;
+    updateLiveAiBadge();
+    return data;
+  } catch (err) {
+    return live.policy;
+  }
+}
+
+function openLivePolicyModal() {
+  const modal = $('live-policy-modal');
+  if (!modal) return;
+  modal.classList.remove('hidden');
+  renderLivePolicy(live.policy);
+  loadLivePolicy().then((data) => {
+    if (data) renderLivePolicy(data);
+  });
+}
+
+function showLiveBanModal(info) {
+  const modal = $('live-ban-modal');
+  if (!modal) return;
+  const data = info && typeof info === 'object' ? info : {};
+  liveSetText('live-ban-title', data.title || 'Access restricted');
+  liveSetText(
+    'live-ban-message',
+    data.message || data.error || 'SparkCord Live is unavailable for this account.'
+  );
+  const parts = [];
+  if (data.reason) parts.push(`Reason: ${data.reason}`);
+  if (data.category) parts.push(`Category: ${data.category}`);
+  if (data.expires_at) parts.push(`Restriction ends: ${data.expires_at}`);
+  else if (data.reason || data.category) parts.push('Duration: permanent');
+  if (data.ban_id) parts.push(`Ref: ${data.ban_id}`);
+  liveSetText('live-ban-meta', parts.join(' · '));
+  modal.classList.remove('hidden');
+}
+
+function extractLiveBanInfo(err) {
+  if (!err) return null;
+  const data = err.data && typeof err.data === 'object' ? err.data : {};
+  const ban = data.ban && typeof data.ban === 'object'
+    ? data.ban
+    : (err.ban && typeof err.ban === 'object' ? err.ban : {});
+  const code = String(data.code || err.code || ban.code || '');
+  const isBan = code === 'banned'
+    || code === 'evasion_detected'
+    || code === 'restricted_network'
+    || data.type === 'banned'
+    || !!err.ban;
+  if (!isBan) return null;
+  const merged = Object.assign({}, data, ban);
+  merged.message = (err && err.message) || data.message || data.error || ban.message || 'Access is restricted.';
+  merged.code = code || ban.code || 'banned';
+  merged.scope = String(ban.scope || data.scope || (ban ? 'activity' : 'live'));
+  return merged;
+}
+
+function handleLiveConnectError(err) {
+  const info = extractLiveBanInfo(err);
+  if (!info) return false;
+  if (info.scope === 'activity') showBannedScreen(info.message, info);
+  else showLiveBanModal(info);
+  return true;
+}
+
+async function refreshLiveStatus() {
+  try {
+    const data = await apiJson('/api/live/status');
+    if (data.policy) live.policy = data.policy;
+    if (typeof data.ai_enabled === 'boolean') live.aiEnabled = data.ai_enabled;
+    if (Array.isArray(data.ice_servers) && data.ice_servers.length) live.iceServers = data.ice_servers;
+    if (data.policy && data.policy.frame_sample_seconds) {
+      live.frameSampleSeconds = Number(data.policy.frame_sample_seconds) || live.frameSampleSeconds;
+    }
+    updateLiveAiBadge();
+    live.allowed = data.allowed !== false;
+    if (!live.allowed) {
+      const ban = data.ban && typeof data.ban === 'object' ? data.ban : {};
+      const info = Object.assign({}, ban, {
+        message: data.error || ban.message || 'SparkCord Live is unavailable for this account.',
+      });
+      if (info.scope === 'activity') {
+        hideLiveScreen();
+        showBannedScreen(info.message, info);
+      } else {
+        showLiveBanModal(info);
+      }
+      updateLiveStartButton();
+      return false;
+    }
+    updateLiveStartButton();
+    return true;
+  } catch (err) {
+    const info = extractLiveBanInfo(err);
+    if (info) {
+      if (info.scope === 'activity') {
+        hideLiveScreen();
+        showBannedScreen(info.message, info);
+      } else {
+        showLiveBanModal(info);
+      }
+      return false;
+    }
+    showLiveConsentError(err.message || 'Could not check SparkCord Live status. Try again.');
+    return false;
+  }
+}
+
+function hideLiveScreen() {
+  const screen = $('live-screen');
+  if (screen) screen.classList.add('hidden');
+  live.screenOpen = false;
+}
+
+async function openLiveScreen() {
+  const screen = $('live-screen');
+  if (!screen) return;
+  stopProfileSong();
+  live.screenOpen = true;
+  screen.classList.remove('hidden');
+  if (live.started) {
+    $('live-consent')?.classList.add('hidden');
+    $('live-stage')?.classList.remove('hidden');
+    return;
+  }
+  $('live-consent')?.classList.remove('hidden');
+  $('live-stage')?.classList.add('hidden');
+  showLiveConsentError('');
+  $('live-ban-modal')?.classList.add('hidden');
+  live.allowed = true;
+  updateLiveStartButton();
+  updateLiveAiBadge();
+  await refreshLiveStatus();
+  updateLiveStartButton();
+}
+
+function liveMediaErrorMessage(err) {
+  const name = (err && err.name) || '';
+  if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') {
+    return 'Camera and microphone permission was blocked. Allow camera/mic access for this Activity (or in your browser site settings for Discord) and try again.';
+  }
+  if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+    return 'No camera was found. Connect a camera, then try again.';
+  }
+  if (name === 'NotReadableError' || name === 'TrackStartError') {
+    return 'Your camera is busy in another app or blocked by Discord. Close other camera apps and try again.';
+  }
+  if (name === 'NotSupportedError') {
+    return (err && err.message) || 'Camera access is not supported in this embedded window.';
+  }
+  return `Could not start your camera: ${(err && err.message) || 'unknown error'}`;
+}
+
+async function acquireLiveMedia() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    const err = new Error('Camera access is not available in this embedded Activity window.');
+    err.name = 'NotSupportedError';
+    throw err;
+  }
+  const attempts = [
+    { video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' }, audio: true },
+    { video: true, audio: true },
+    { video: true, audio: false },
+  ];
+  let lastErr = null;
+  for (const constraints of attempts) {
+    try {
+      return await navigator.mediaDevices.getUserMedia(constraints);
+    } catch (err) {
+      lastErr = err;
+      const name = (err && err.name) || '';
+      if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') break;
+    }
+  }
+  throw lastErr || new Error('No camera available.');
+}
+
+function attachLiveLocalStream() {
+  const video = $('live-local');
+  if (!video) return;
+  video.srcObject = live.stream || null;
+  video.muted = true;
+  if (live.stream) {
+    const p = video.play();
+    if (p && p.catch) p.catch(() => {});
+  }
+}
+
+async function startSparkLive() {
+  if (live.starting || live.started) return;
+  const consent = $('live-consent-check');
+  if (!consent || !consent.checked) {
+    showLiveConsentError('Confirm you’re 18 or older and agree to the Live safety rules first.');
+    return;
+  }
+  if (!state.me || !state.me.age_verified) {
+    showLiveConsentError('Confirm you’re 18 or older before using SparkCord Live.');
+    return;
+  }
+  if (!state.me.has_profile) {
+    showLiveConsentError('Build your SparkCord profile first before using SparkCord Live.');
+    return;
+  }
+  live.starting = true;
+  live.reconnectAttempts = 0;
+  live.reconnecting = false;
+  live.wsUnavailable = false;
+  showLiveConsentError('');
+  updateLiveStartButton();
+  try {
+    if (!state.token) await establishSession();
+  } catch (err) {
+    live.starting = false;
+    if (!handleLiveConnectError(err)) {
+      showLiveConsentError(err.message || 'Your SparkCord session expired — reopen the Activity.');
+    }
+    updateLiveStartButton();
+    return;
+  }
+  const allowed = await refreshLiveStatus();
+  if (!allowed) {
+    live.starting = false;
+    updateLiveStartButton();
+    return;
+  }
+  let stream = null;
+  try {
+    stream = await acquireLiveMedia();
+  } catch (err) {
+    live.starting = false;
+    showLiveConsentError(liveMediaErrorMessage(err));
+    updateLiveStartButton();
+    return;
+  }
+  const hasVideo = stream.getVideoTracks().length > 0;
+  if (!hasVideo) {
+    for (const track of stream.getTracks()) {
+      try { track.stop(); } catch (_) { /* noop */ }
+    }
+    live.starting = false;
+    showLiveConsentError('No camera video track is available. Connect a camera and try again.');
+    updateLiveStartButton();
+    return;
+  }
+  live.stream = stream;
+  live.micAvailable = stream.getAudioTracks().length > 0;
+  live.camAvailable = hasVideo;
+  live.muted = false;
+  live.camOff = false;
+  live.joined = false;
+  live.connected = false;
+  live.roomId = '';
+  live.peerToken = '';
+  live.peerName = '';
+  live.reportable = false;
+  live.reportSnapshot = null;
+  live.pendingIce = [];
+  live.ended = false;
+  live.stopping = false;
+  live.leaving = false;
+  attachLiveLocalStream();
+  clearLiveChat();
+  $('live-consent')?.classList.add('hidden');
+  $('live-stage')?.classList.remove('hidden');
+  const badge = $('live-peer-name');
+  if (badge) badge.textContent = 'Stranger';
+  setLiveOverlay({
+    show: true,
+    spinner: true,
+    title: 'Connecting to Live…',
+    text: 'Setting up a private peer-to-peer connection.',
+  });
+  setLiveStatus('Connecting…', false);
+  live.started = true;
+  live.starting = false;
+  updateLiveControls();
+  updateLiveStartButton();
+  try {
+    await connectLiveTransport();
+  } catch (err) {
+    const info = extractLiveBanInfo(err);
+    if (info) {
+      await stopLive({ toDeck: true, sendLeave: false });
+      if (info.scope === 'activity') showBannedScreen(info.message, info);
+      else showLiveBanModal(info);
+    } else {
+      await stopLive({ toDeck: false, sendLeave: false });
+      showLiveConsentError(err.message || 'Could not start SparkCord Live.');
+    }
+  }
+}
+
+function closeLiveTransport() {
+  live.pollToken += 1;
+  if (live.pollController) {
+    try { live.pollController.abort(); } catch (_) { /* noop */ }
+    live.pollController = null;
+  }
+  const ws = live.ws;
+  live.ws = null;
+  if (ws) {
+    try {
+      ws.onopen = null;
+      ws.onmessage = null;
+      ws.onerror = null;
+      ws.onclose = null;
+      if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) ws.close();
+    } catch (_) { /* noop */ }
+  }
+  live.transport = null;
+  live.clientId = null;
+}
+
+function onLiveWsMessage(event) {
+  let data = null;
+  try {
+    data = JSON.parse(event.data);
+  } catch (err) {
+    return;
+  }
+  if (data && typeof data === 'object') handleLiveEvent(data);
+}
+
+function connectLiveWs() {
+  return new Promise((resolve, reject) => {
+    if (!state.token) {
+      reject(new Error('Your SparkCord session expired — reopen the Activity.'));
+      return;
+    }
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const url = `${proto}//${window.location.host}/api/live/ws?token=${encodeURIComponent(state.token)}`;
+    let ws = null;
+    try {
+      ws = new WebSocket(url);
+    } catch (err) {
+      reject(err);
+      return;
+    }
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      try { ws.close(); } catch (_) { /* noop */ }
+      reject(new Error('Live WebSocket timed out.'));
+    }, 4500);
+    ws.onopen = () => {
+      if (settled) {
+        try { ws.close(); } catch (_) { /* noop */ }
+        return;
+      }
+      settled = true;
+      clearTimeout(timer);
+      live.ws = ws;
+      live.transport = 'ws';
+      ws.onmessage = onLiveWsMessage;
+      ws.onerror = () => {};
+      ws.onclose = (ev) => {
+        if (live.ws !== ws) return;
+        live.ws = null;
+        if (live.transport === 'ws') live.transport = null;
+        if (
+          live.started && !live.ended && !live.stopping && !live.leaving
+          && ev.code !== 4000 && ev.code !== 4001 && ev.code !== 4003
+        ) {
+          scheduleLiveReconnect('Live connection lost — reconnecting…');
+        }
+      };
+      resolve(ws);
+    };
+    ws.onerror = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try { ws.close(); } catch (_) { /* noop */ }
+      reject(new Error('Live WebSocket unavailable.'));
+    };
+    ws.onclose = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(new Error('Live WebSocket unavailable.'));
+    };
+  });
+}
+
+async function connectLiveTransport() {
+  closeLiveTransport();
+  live.joined = false;
+  let wsReady = false;
+  if (!live.wsUnavailable) {
+    try {
+      await connectLiveWs();
+      wsReady = true;
+    } catch (err) {
+      live.wsUnavailable = true;
+    }
+  }
+  if (wsReady) {
+    await liveSend({ type: 'join', fingerprint: getDeviceFingerprint() });
+    return;
+  }
+  const data = await apiJson('/api/live/http/connect', {
+    method: 'GET',
+    json: { fingerprint: getDeviceFingerprint() },
+    timeoutMs: 15000,
+  });
+  if (!data || !data.ok) {
+    const err = new Error((data && (data.error || data.message)) || 'Could not connect to SparkCord Live.');
+    err.code = data && data.code;
+    err.data = data;
+    throw err;
+  }
+  live.transport = 'http';
+  live.clientId = data.client_id;
+  if (data.handle) live.handle = data.handle;
+  const events = Array.isArray(data.events) ? data.events : [];
+  for (const ev of events) handleLiveEvent(ev);
+  if (!data.closed) startHttpPollLoop(data.client_id);
+}
+
+function startHttpPollLoop(clientId) {
+  live.pollToken += 1;
+  const pollToken = live.pollToken;
+  if (live.pollController) {
+    try { live.pollController.abort(); } catch (_) { /* noop */ }
+    live.pollController = null;
+  }
+  let consecutiveErrors = 0;
+  const loop = async () => {
+    while (
+      live.started && !live.ended && !live.stopping && !live.leaving
+      && live.transport === 'http' && live.clientId === clientId && live.pollToken === pollToken
+    ) {
+      const controller = new AbortController();
+      live.pollController = controller;
+      let data = null;
+      try {
+        data = await apiJson('/api/live/http/poll', {
+          method: 'GET',
+          json: { client_id: clientId },
+          timeoutMs: 20000,
+          signal: controller.signal,
+        });
+      } catch (err) {
+        if (live.pollToken !== pollToken || live.ended || live.stopping || live.leaving) break;
+        if (err && err.name === 'AbortError') break;
+        const banInfo = extractLiveBanInfo(err);
+        if (banInfo) {
+          await stopLive({ toDeck: true, sendLeave: false });
+          if (banInfo.scope === 'activity') showBannedScreen(banInfo.message, banInfo);
+          else showLiveBanModal(banInfo);
+          break;
+        }
+        if (err && err.status === 404) {
+          scheduleLiveReconnect('Live connection expired — reconnecting…');
+          break;
+        }
+        consecutiveErrors += 1;
+        if (consecutiveErrors >= 4) {
+          scheduleLiveReconnect('Live connection lost — reconnecting…');
+          break;
+        }
+        await wait(Math.min(2000, 500 * consecutiveErrors));
+        continue;
+      }
+      if (live.pollToken !== pollToken || live.ended || live.stopping || live.leaving) break;
+      if (live.transport !== 'http' || live.clientId !== clientId) break;
+      live.pollController = null;
+      consecutiveErrors = 0;
+      const events = Array.isArray(data.events) ? data.events : [];
+      for (const ev of events) {
+        if (live.ended || live.stopping || live.leaving || live.pollToken !== pollToken) break;
+        handleLiveEvent(ev);
+      }
+      if (data.closed) {
+        if (live.started && !live.ended && !live.stopping && !live.leaving) {
+          scheduleLiveReconnect('Live connection closed — reconnecting…');
+        }
+        break;
+      }
+    }
+  };
+  loop().catch((err) => {
+    console.warn('SparkCord Live poll loop stopped:', err);
+  });
+}
+
+async function httpSendNow(message) {
+  if (!live.clientId || live.transport !== 'http') throw new Error('Live connection is not ready.');
+  const raw = JSON.stringify(message);
+  if (raw.length <= 2800) {
+    await apiJson('/api/live/http/send', {
+      method: 'GET',
+      json: Object.assign({}, message, { client_id: live.clientId }),
+      timeoutMs: 15000,
+    });
+    return;
+  }
+  const chunkSize = 3000;
+  const parts = [];
+  let idx = 0;
+  while (idx < raw.length) {
+    let end = Math.min(raw.length, idx + chunkSize);
+    if (end < raw.length) {
+      const code = raw.charCodeAt(end - 1);
+      if (code >= 0xd800 && code <= 0xdbff) end -= 1;
+    }
+    if (end <= idx) end = Math.min(raw.length, idx + 1);
+    parts.push(raw.slice(idx, end));
+    idx = end;
+  }
+  live.uploadSeq += 1;
+  const uploadId = `u${live.uploadSeq}-${Date.now().toString(36)}`;
+  for (let seq = 0; seq < parts.length; seq += 1) {
+    if (live.ended || live.stopping || live.leaving || live.transport !== 'http' || !live.clientId) {
+      throw new Error('Live connection closed.');
+    }
+    await apiJson('/api/live/http/send', {
+      method: 'GET',
+      json: {
+        client_id: live.clientId,
+        upload_id: uploadId,
+        seq,
+        total: parts.length,
+        chunk: parts[seq],
+      },
+      timeoutMs: 15000,
+    });
+  }
+}
+
+function liveSend(message) {
+  const task = async () => {
+    if (!live.started || live.ended || live.stopping || live.leaving) {
+      throw new Error('Live session is not active.');
+    }
+    if (live.transport === 'ws') {
+      const ws = live.ws;
+      if (!ws || ws.readyState !== WebSocket.OPEN) throw new Error('Live connection is not ready.');
+      ws.send(JSON.stringify(message));
+      return;
+    }
+    if (live.transport === 'http') {
+      await httpSendNow(message);
+      return;
+    }
+    throw new Error('Live connection is not ready.');
+  };
+  const p = live.sendChain.then(task);
+  live.sendChain = p.catch(() => {});
+  return p;
+}
+
+function renderVideoFrame(video, maxWidth, quality) {
+  if (!video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) return null;
+  try {
+    const scale = Math.min(1, maxWidth / video.videoWidth);
+    const w = Math.max(1, Math.round(video.videoWidth * scale));
+    const h = Math.max(1, Math.round(video.videoHeight * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.drawImage(video, 0, 0, w, h);
+    return canvas.toDataURL('image/jpeg', quality);
+  } catch (err) {
+    return null;
+  }
+}
+
+function captureRemoteSnapshot() {
+  if (!live.connected) return null;
+  return renderVideoFrame($('live-remote'), 440, 0.66);
+}
+
+function stopFrameSampling() {
+  if (live.frameTimer) {
+    clearInterval(live.frameTimer);
+    live.frameTimer = null;
+  }
+  if (live.frameKickTimer) {
+    clearTimeout(live.frameKickTimer);
+    live.frameKickTimer = null;
+  }
+  live.frameBusy = false;
+}
+
+async function sendSampledLocalFrame() {
+  if (!live.started || live.ended || live.stopping || !live.roomId || !live.connected) return;
+  if (live.frameBusy || live.camOff) return;
+  const data = renderVideoFrame($('live-local'), 320, 0.62);
+  if (!data || data.length > 360000) return;
+  live.frameBusy = true;
+  try {
+    await liveSend({ type: 'frame', data });
+  } catch (err) {
+    /* transient send failure is ignored; next sample retries */
+  } finally {
+    setTimeout(() => { live.frameBusy = false; }, 1200);
+  }
+}
+
+function startFrameSampling() {
+  stopFrameSampling();
+  const intervalMs = Math.max(2000, (Number(live.frameSampleSeconds) || 4) * 1000);
+  live.frameKickTimer = setTimeout(() => { sendSampledLocalFrame(); }, 1200);
+  live.frameTimer = setInterval(() => { sendSampledLocalFrame(); }, intervalMs);
+}
+
+function closePeerConnection() {
+  live.pendingIce = [];
+  const pc = live.pc;
+  live.pc = null;
+  if (pc) {
+    pc.onicecandidate = null;
+    pc.ontrack = null;
+    pc.onconnectionstatechange = null;
+    pc.oniceconnectionstatechange = null;
+    try { pc.close(); } catch (_) { /* noop */ }
+  }
+  const remote = $('live-remote');
+  if (remote) {
+    try { remote.pause(); } catch (_) { /* noop */ }
+    remote.srcObject = null;
+  }
+  $('live-remote-placeholder')?.classList.remove('hidden');
+}
+
+function createPeerConnection() {
+  const oldPc = live.pc;
+  if (oldPc) {
+    oldPc.onicecandidate = null;
+    oldPc.ontrack = null;
+    oldPc.onconnectionstatechange = null;
+    try { oldPc.close(); } catch (_) { /* noop */ }
+  }
+  const servers = Array.isArray(live.iceServers) && live.iceServers.length
+    ? live.iceServers
+    : [{ urls: ['stun:stun.l.google.com:19302'] }];
+  const pc = new RTCPeerConnection({ iceServers: servers });
+  live.pc = pc;
+  if (live.stream) {
+    for (const track of live.stream.getTracks()) {
+      try { pc.addTrack(track, live.stream); } catch (_) { /* noop */ }
+    }
+  }
+  pc.onicecandidate = (event) => {
+    if (live.pc !== pc || !event.candidate) return;
+    liveSend({
+      type: 'signal',
+      data: { type: 'ice', candidate: event.candidate.toJSON() },
+    }).catch(() => {});
+  };
+  pc.ontrack = (event) => {
+    if (live.pc !== pc) return;
+    const remote = $('live-remote');
+    if (!remote) return;
+    let stream = event.streams && event.streams[0];
+    if (!stream) {
+      if (!remote.srcObject) remote.srcObject = new MediaStream();
+      stream = remote.srcObject;
+      try { stream.addTrack(event.track); } catch (_) { /* noop */ }
+    } else {
+      remote.srcObject = stream;
+    }
+    const playPromise = remote.play();
+    if (playPromise && playPromise.catch) playPromise.catch(() => {});
+    $('live-remote-placeholder')?.classList.add('hidden');
+    if (live.connected) {
+      setLiveOverlay({ show: false });
+      setLiveStatus(`Connected with @${String(live.peerName || 'Stranger').replace(/^@+/, '')}`, true);
+    }
+  };
+  pc.onconnectionstatechange = () => {
+    if (live.pc !== pc) return;
+    const state = pc.connectionState;
+    if (state === 'connected') {
+      if (live.connected) {
+        setLiveOverlay({ show: false });
+        setLiveStatus(`Connected with @${String(live.peerName || 'Stranger').replace(/^@+/, '')}`, true);
+      }
+    } else if (state === 'failed' && live.connected) {
+      setLiveOverlay({
+        show: true,
+        spinner: false,
+        title: 'Video connection failed',
+        text: 'Tap ⏭ to meet someone new.',
+      });
+      setLiveStatus('Video connection failed — tap Next', false);
+    } else if (state === 'disconnected' && live.connected) {
+      setLiveStatus('Video connection interrupted…', false);
+    }
+  };
+  return pc;
+}
+
+async function flushPendingIce(pc) {
+  if (!pc || live.pc !== pc) return;
+  const pending = live.pendingIce.slice();
+  live.pendingIce = [];
+  for (const ice of pending) {
+    try { await pc.addIceCandidate(ice); } catch (_) { /* noop */ }
+  }
+}
+
+async function handlePeerSignal(signal) {
+  if (!signal || typeof signal !== 'object' || !live.roomId || live.ended) return;
+  try {
+    if (signal.type === 'offer') {
+      if (!signal.sdp) return;
+      const pc = createPeerConnection();
+      await pc.setRemoteDescription({ type: 'offer', sdp: String(signal.sdp) });
+      await flushPendingIce(pc);
+      const answer = await pc.createAnswer();
+      await pc.setLocalDescription(answer);
+      if (live.pc !== pc) return;
+      await liveSend({
+        type: 'signal',
+        data: { type: 'answer', sdp: pc.localDescription.sdp },
+      });
+    } else if (signal.type === 'answer') {
+      const pc = live.pc;
+      if (!pc || !signal.sdp) return;
+      if (pc.signalingState !== 'have-local-offer') return;
+      await pc.setRemoteDescription({ type: 'answer', sdp: String(signal.sdp) });
+      await flushPendingIce(pc);
+    } else if (signal.type === 'ice') {
+      const raw = signal.candidate;
+      if (!raw) return;
+      let ice = null;
+      try {
+        ice = raw instanceof RTCIceCandidate ? raw : new RTCIceCandidate(raw);
+      } catch (_) {
+        return;
+      }
+      const pc = live.pc;
+      if (pc && pc.remoteDescription && pc.remoteDescription.type) {
+        try { await pc.addIceCandidate(ice); } catch (_) { /* noop */ }
+      } else {
+        live.pendingIce.push(ice);
+        if (live.pendingIce.length > 80) live.pendingIce.shift();
+      }
+    }
+  } catch (err) {
+    console.warn('SparkCord Live signal handling failed:', err);
+  }
+}
+
+async function makeLiveOffer() {
+  const pc = live.pc;
+  if (!pc) return;
+  try {
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    if (live.pc !== pc || !live.roomId || !live.connected) return;
+    await liveSend({
+      type: 'signal',
+      data: { type: 'offer', sdp: pc.localDescription.sdp },
+    });
+  } catch (err) {
+    console.warn('SparkCord Live offer failed:', err);
+    if (live.connected) {
+      setLiveStatus('Could not start video — tap Next to try someone new.', false);
+    }
+  }
+}
+
+function resetLivePeerFields() {
+  live.connected = false;
+  live.roomId = '';
+  live.peerToken = '';
+  live.peerName = '';
+  live.role = '';
+  live.reportable = false;
+  live.reportSnapshot = null;
+  const badge = $('live-peer-name');
+  if (badge) badge.textContent = 'Stranger';
+}
+
+function handleLiveSearching() {
+  resetLivePeerFields();
+  closePeerConnection();
+  stopFrameSampling();
+  setLiveOverlay({
+    show: true,
+    spinner: true,
+    title: 'Looking for someone…',
+    text: 'Keep this window open. You’ll connect as soon as someone else is waiting.',
+  });
+  setLiveStatus('Searching for a stranger…', false);
+  updateLiveControls();
+}
+
+function handleLiveMatched(ev) {
+  closePeerConnection();
+  live.pendingIce = [];
+  live.connected = true;
+  live.roomId = String(ev.room_id || '');
+  live.peerToken = String(ev.peer_token || '');
+  live.peerName = String(ev.peer_name || 'Stranger');
+  live.role = String(ev.role || 'answer');
+  live.reportable = true;
+  live.reportSnapshot = null;
+  const cleanName = live.peerName.replace(/^@+/, '');
+  const badge = $('live-peer-name');
+  if (badge) badge.textContent = `@${cleanName}`;
+  clearLiveChat();
+  appendLiveChat('system', `You matched with @${cleanName}`);
+  setLiveOverlay({
+    show: true,
+    spinner: true,
+    title: 'Connecting video…',
+    text: 'Starting a private peer-to-peer video connection.',
+  });
+  setLiveStatus(`Matched with @${cleanName}`, false);
+  updateLiveControls();
+  startFrameSampling();
+  if (live.role === 'offer') {
+    createPeerConnection();
+    makeLiveOffer();
+  }
+}
+
+function handleLivePeerLeft(reason) {
+  live.connected = false;
+  closePeerConnection();
+  stopFrameSampling();
+  const title = reason === 'moderation'
+    ? 'Session ended by moderation'
+    : (reason === 'skipped' ? 'Stranger moved on' : 'Stranger left');
+  setLiveOverlay({
+    show: true,
+    spinner: false,
+    title,
+    text: 'Tap ⏭ to meet someone new. You can still report this session if needed.',
+  });
+  setLiveStatus('Not connected — tap Next', false);
+  updateLiveControls();
+}
+
+function skipLiveStranger() {
+  if (!live.started || live.ended || live.stopping || !live.joined) return;
+  resetLivePeerFields();
+  closePeerConnection();
+  stopFrameSampling();
+  setLiveOverlay({
+    show: true,
+    spinner: true,
+    title: 'Looking for someone…',
+    text: 'Skipping to the next available stranger.',
+  });
+  setLiveStatus('Finding someone new…', false);
+  updateLiveControls();
+  liveSend({ type: 'next' }).catch((err) => {
+    if (!live.ended) showToast(err.message || 'Could not skip right now — try again.');
+  });
+}
+
+function handleLiveServerError(ev) {
+  const code = String((ev && ev.code) || '');
+  const message = (ev && ev.message) || 'SparkCord Live hit a snag.';
+  if (code === 'rate_limited') {
+    showToast(message, 3600);
+    return;
+  }
+  if (code === 'not_joined') {
+    liveSend({ type: 'ping' }).catch(() => {});
+    return;
+  }
+  if (code === 'unauthorized') {
+    apiJson('/api/me')
+      .then(() => scheduleLiveReconnect('Reconnecting to Live…'))
+      .catch((err) => {
+        const info = extractLiveBanInfo(err);
+        if (info) {
+          stopLive({ toDeck: true, sendLeave: false }).then(() => {
+            if (info.scope === 'activity') showBannedScreen(info.message, info);
+            else showLiveBanModal(info);
+          });
+        } else {
+          scheduleLiveReconnect('Reconnecting to Live…');
+        }
+      });
+    return;
+  }
+  if (code === 'age' || code === 'no_profile') {
+    stopLive({ toDeck: false, sendLeave: false }).then(() => showLiveConsentError(message));
+    return;
+  }
+  showToast(message);
+}
+
+async function handleLiveBannedEvent(ev) {
+  const scope = String(ev.scope || 'live');
+  const info = Object.assign({}, ev, {
+    message: ev.message || 'Access to SparkCord Live is restricted.',
+    scope,
+  });
+  if (live.stopping || (live.ended && !live.started)) {
+    if (scope === 'activity') showBannedScreen(info.message, info);
+    else showLiveBanModal(info);
+    return;
+  }
+  await stopLive({ toDeck: true, sendLeave: false });
+  if (scope === 'activity') showBannedScreen(info.message, info);
+  else showLiveBanModal(info);
+}
+
+async function handleLiveReplacedEvent(ev) {
+  if (live.stopping || (live.ended && !live.started)) return;
+  await stopLive({ toDeck: true, sendLeave: false });
+  showLiveBanModal({
+    title: 'Live opened elsewhere',
+    message: (ev && ev.message) || 'SparkCord Live opened in another window.',
+  });
+}
+
+function scheduleLiveReconnect(reason) {
+  if (!live.started || live.ended || live.stopping || live.leaving || live.reconnecting) return;
+  if (live.reconnectAttempts >= 3) {
+    stopLive({ toDeck: false, sendLeave: false }).then(() => {
+      showLiveConsentError('Lost connection to SparkCord Live. Check your connection and try again.');
+    });
+    return;
+  }
+  live.reconnectAttempts += 1;
+  live.reconnecting = true;
+  live.connected = false;
+  live.joined = false;
+  closePeerConnection();
+  stopFrameSampling();
+  resetLivePeerFields();
+  setLiveOverlay({
+    show: true,
+    spinner: true,
+    title: 'Reconnecting…',
+    text: reason || 'Restoring your live connection.',
+  });
+  setLiveStatus('Reconnecting…', false);
+  updateLiveControls();
+  closeLiveTransport();
+  const attempt = live.reconnectAttempts;
+  if (live.reconnectTimer) clearTimeout(live.reconnectTimer);
+  live.reconnectTimer = setTimeout(async () => {
+    live.reconnectTimer = null;
+    if (!live.started || live.ended || live.stopping || live.leaving) {
+      live.reconnecting = false;
+      return;
+    }
+    try {
+      await connectLiveTransport();
+    } catch (err) {
+      const info = extractLiveBanInfo(err);
+      if (info) {
+        await stopLive({ toDeck: true, sendLeave: false });
+        if (info.scope === 'activity') showBannedScreen(info.message, info);
+        else showLiveBanModal(info);
+        return;
+      }
+      live.reconnecting = false;
+      scheduleLiveReconnect(reason);
+    }
+  }, Math.min(2500, 800 * attempt));
+}
+
+function handleLiveEvent(ev) {
+  if (!ev || typeof ev !== 'object') return;
+  const type = String(ev.type || '');
+  if (live.ended && type !== 'report_ack' && type !== 'report_error') return;
+  switch (type) {
+    case 'ready':
+      if (ev.handle) live.handle = ev.handle;
+      if (typeof ev.ai_enabled === 'boolean') live.aiEnabled = ev.ai_enabled;
+      if (ev.policy) {
+        live.policy = ev.policy;
+        live.frameSampleSeconds = Number(ev.frame_sample_seconds || ev.policy.frame_sample_seconds || live.frameSampleSeconds) || 4;
+      }
+      updateLiveAiBadge();
+      break;
+    case 'joined':
+      live.joined = true;
+      live.reconnectAttempts = 0;
+      live.reconnecting = false;
+      if (ev.handle) live.handle = ev.handle;
+      updateLiveControls();
+      break;
+    case 'searching':
+      handleLiveSearching();
+      break;
+    case 'matched':
+      handleLiveMatched(ev);
+      break;
+    case 'signal':
+      handlePeerSignal(ev.data);
+      break;
+    case 'chat':
+      appendLiveChat('stranger', String(ev.text || ''), Number(ev.ts || 0));
+      break;
+    case 'chat_ack':
+      appendLiveChat('self', String(ev.text || ''), Number(ev.ts || 0));
+      break;
+    case 'peer_left':
+      handleLivePeerLeft(String(ev.reason || 'left'));
+      break;
+    case 'report_ack':
+      handleLiveReportAck(ev);
+      break;
+    case 'report_error':
+      handleLiveReportError(ev);
+      break;
+    case 'banned':
+      handleLiveBannedEvent(ev);
+      break;
+    case 'replaced':
+      handleLiveReplacedEvent(ev);
+      break;
+    case 'error':
+      handleLiveServerError(ev);
+      break;
+    default:
+      break;
+  }
+}
+
+function updateLiveMuteState() {
+  updateLiveMediaButtons();
+}
+
+function toggleLiveMute() {
+  if (!live.stream) return;
+  const tracks = live.stream.getAudioTracks();
+  if (!tracks.length) return;
+  live.muted = !live.muted;
+  for (const track of tracks) track.enabled = !live.muted;
+  updateLiveMuteState();
+}
+
+function toggleLiveCam() {
+  if (!live.stream) return;
+  const tracks = live.stream.getVideoTracks();
+  if (!tracks.length) return;
+  live.camOff = !live.camOff;
+  for (const track of tracks) track.enabled = !live.camOff;
+  updateLiveMuteState();
+}
+
+function sendLiveChatMessage() {
+  const input = $('live-chat-input');
+  if (!input) return;
+  const text = input.value.trim();
+  if (!text) return;
+  if (!live.started || live.ended || !live.connected || !live.roomId) return;
+  input.value = '';
+  liveSend({ type: 'chat', text }).catch((err) => {
+    if (!live.ended) showToast(err.message || 'Message was not sent.');
+  });
+}
+
+function showLiveReportError(message) {
+  const el = $('live-report-error');
+  if (!el) return;
+  if (!message) {
+    el.textContent = '';
+    el.classList.add('hidden');
+    return;
+  }
+  el.textContent = message;
+  el.classList.remove('hidden');
+}
+
+function openLiveReportModal() {
+  if (!live.started || live.ended || !live.peerToken) return;
+  const modal = $('live-report-modal');
+  if (!modal) return;
+  live.reportSnapshot = captureRemoteSnapshot();
+  const snapCb = $('live-report-snapshot');
+  const snapLabel = $('live-report-snapshot-label');
+  if (snapCb) {
+    if (live.reportSnapshot) {
+      snapCb.disabled = false;
+      snapCb.checked = true;
+      if (snapLabel) snapLabel.textContent = 'Include a snapshot of their video';
+    } else {
+      snapCb.disabled = true;
+      snapCb.checked = false;
+      if (snapLabel) snapLabel.textContent = 'No video snapshot available right now';
+    }
+  }
+  const trCb = $('live-report-transcript');
+  if (trCb) {
+    trCb.checked = true;
+    trCb.disabled = false;
+  }
+  const cat = $('live-report-category');
+  if (cat) {
+    cat.disabled = false;
+    cat.value = 'nudity';
+  }
+  const desc = $('live-report-desc');
+  if (desc) {
+    desc.disabled = false;
+    desc.value = '';
+  }
+  showLiveReportError('');
+  const success = $('live-report-success');
+  if (success) {
+    success.textContent = '';
+    success.classList.add('hidden');
+  }
+  const submit = $('live-report-submit');
+  if (submit) {
+    submit.disabled = false;
+    submit.textContent = 'Submit report';
+  }
+  const cancel = $('live-report-cancel');
+  if (cancel) cancel.textContent = 'Cancel';
+  live.reportPending = false;
+  modal.classList.remove('hidden');
+}
+
+function closeLiveReportModal() {
+  const modal = $('live-report-modal');
+  if (modal) modal.classList.add('hidden');
+  if (live.reportTimer) {
+    clearTimeout(live.reportTimer);
+    live.reportTimer = null;
+  }
+  live.reportPending = false;
+  showLiveReportError('');
+}
+
+async function submitLiveReport() {
+  if (live.reportPending) return;
+  if (!live.peerToken) {
+    showLiveReportError('That live session is no longer available to report.');
+    return;
+  }
+  const submit = $('live-report-submit');
+  const cat = $('live-report-category');
+  const desc = $('live-report-desc');
+  const snapshotCb = $('live-report-snapshot');
+  const transcriptCb = $('live-report-transcript');
+  showLiveReportError('');
+  const payload = {
+    type: 'report',
+    peer_token: live.peerToken,
+    room_id: live.roomId || '',
+    category: cat ? cat.value : 'other',
+    description: desc ? desc.value.trim() : '',
+    include_transcript: transcriptCb ? transcriptCb.checked : true,
+  };
+  if (snapshotCb && snapshotCb.checked) {
+    const snapshot = captureRemoteSnapshot() || live.reportSnapshot;
+    if (snapshot) payload.snapshot = snapshot;
+  }
+  live.reportPending = true;
+  if (submit) {
+    submit.disabled = true;
+    submit.textContent = 'Submitting…';
+  }
+  if (live.reportTimer) clearTimeout(live.reportTimer);
+  live.reportTimer = setTimeout(() => {
+    if (!live.reportPending) return;
+    live.reportPending = false;
+    if (submit) {
+      submit.disabled = false;
+      submit.textContent = 'Submit report';
+    }
+    showLiveReportError('The report is taking too long — check your connection and try again.');
+  }, 25000);
+  try {
+    await liveSend(payload);
+  } catch (err) {
+    if (live.reportTimer) {
+      clearTimeout(live.reportTimer);
+      live.reportTimer = null;
+    }
+    live.reportPending = false;
+    if (submit) {
+      submit.disabled = false;
+      submit.textContent = 'Submit report';
+    }
+    showLiveReportError(err.message || 'Could not send the report — check your connection and try again.');
+  }
+}
+
+function handleLiveReportAck(ev) {
+  if (live.reportTimer) {
+    clearTimeout(live.reportTimer);
+    live.reportTimer = null;
+  }
+  live.reportPending = false;
+  const message = ev.message
+    || `Report received (ref ${ev.report_id || 'pending'}). Evidence is retained for ${ev.retention_days || 30} days.`;
+  const modal = $('live-report-modal');
+  const isOpen = modal && !modal.classList.contains('hidden');
+  if (!isOpen) {
+    showToast(message, 6500);
+    return;
+  }
+  showLiveReportError('');
+  const success = $('live-report-success');
+  if (success) {
+    success.textContent = message;
+    success.classList.remove('hidden');
+  }
+  const submit = $('live-report-submit');
+  if (submit) {
+    submit.disabled = true;
+    submit.textContent = 'Submitted';
+  }
+  const cancel = $('live-report-cancel');
+  if (cancel) cancel.textContent = 'Done';
+  const snapCb = $('live-report-snapshot');
+  const trCb = $('live-report-transcript');
+  const cat = $('live-report-category');
+  const desc = $('live-report-desc');
+  if (snapCb) snapCb.disabled = true;
+  if (trCb) trCb.disabled = true;
+  if (cat) cat.disabled = true;
+  if (desc) desc.disabled = true;
+}
+
+function handleLiveReportError(ev) {
+  if (live.reportTimer) {
+    clearTimeout(live.reportTimer);
+    live.reportTimer = null;
+  }
+  live.reportPending = false;
+  const message = (ev && ev.message) || 'Could not submit that report right now.';
+  const submit = $('live-report-submit');
+  if (submit) {
+    submit.disabled = false;
+    submit.textContent = 'Submit report';
+  }
+  const modal = $('live-report-modal');
+  if (modal && !modal.classList.contains('hidden')) showLiveReportError(message);
+  else showToast(message, 4500);
+}
+
+async function stopLive(opts = {}) {
+  if (live.stopping) return;
+  const toDeck = opts.toDeck !== false;
+  const sendLeave = opts.sendLeave !== false;
+  live.stopping = true;
+  live.leaving = true;
+  const wasStarted = live.started && !live.ended;
+  const transport = live.transport;
+  const clientId = live.clientId;
+  const ws = live.ws;
+  if (sendLeave && wasStarted) {
+    try {
+      if (transport === 'ws' && ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: 'leave' }));
+      } else if (transport === 'http' && clientId && state.token) {
+        const url = `/api/live/http/send?payload=${encodePayload({ client_id: clientId, type: 'leave' })}`;
+        await Promise.race([
+          fetchWithTimeout(url, {
+            method: 'GET',
+            headers: {
+              'bypass-tunnel-reminder': '1',
+              Authorization: `Bearer ${state.token}`,
+            },
+            cache: 'no-store',
+          }, 1500),
+          wait(900),
+        ]);
+      }
+    } catch (err) {
+      /* best-effort leave */
+    }
+  }
+  if (live.reconnectTimer) {
+    clearTimeout(live.reconnectTimer);
+    live.reconnectTimer = null;
+  }
+  live.ended = true;
+  live.started = false;
+  live.starting = false;
+  live.joined = false;
+  live.connected = false;
+  live.reconnecting = false;
+  live.reconnectAttempts = 0;
+  stopFrameSampling();
+  closePeerConnection();
+  closeLiveTransport();
+  resetLivePeerFields();
+  if (live.stream) {
+    for (const track of live.stream.getTracks()) {
+      try { track.stop(); } catch (_) { /* noop */ }
+    }
+  }
+  live.stream = null;
+  const localVideo = $('live-local');
+  if (localVideo) {
+    try { localVideo.pause(); } catch (_) { /* noop */ }
+    localVideo.srcObject = null;
+  }
+  closeLiveReportModal();
+  clearLiveChat();
+  $('live-stage')?.classList.add('hidden');
+  $('live-consent')?.classList.remove('hidden');
+  if (toDeck) {
+    hideLiveScreen();
+    $('live-policy-modal')?.classList.add('hidden');
+  }
+  const consent = $('live-consent-check');
+  if (consent) consent.checked = false;
+  setLiveOverlay({ show: false });
+  setLiveStatus('Not connected', false);
+  updateLiveMediaButtons();
+  updateLiveControls();
+  live.stopping = false;
+  live.leaving = false;
+  updateLiveStartButton();
+}
+
+async function leaveLiveToDeck() {
+  if (live.stopping) return;
+  await stopLive({ toDeck: true });
+}
+
+function wireLiveEvents() {
+  $('btn-live')?.addEventListener('click', () => { openLiveScreen(); });
+  $('live-back')?.addEventListener('click', () => { leaveLiveToDeck(); });
+  $('live-leave')?.addEventListener('click', () => { leaveLiveToDeck(); });
+  $('live-consent-check')?.addEventListener('change', () => {
+    if ($('live-consent-check')?.checked) showLiveConsentError('');
+    updateLiveStartButton();
+  });
+  $('live-start')?.addEventListener('click', () => { startSparkLive(); });
+  $('live-next')?.addEventListener('click', () => { skipLiveStranger(); });
+  $('live-report')?.addEventListener('click', () => { openLiveReportModal(); });
+  $('live-mute')?.addEventListener('click', () => { toggleLiveMute(); });
+  $('live-cam')?.addEventListener('click', () => { toggleLiveCam(); });
+  $('live-chat-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    sendLiveChatMessage();
+  });
+  $('live-policy-btn')?.addEventListener('click', () => { openLivePolicyModal(); });
+  $('live-policy-link')?.addEventListener('click', () => { openLivePolicyModal(); });
+  $('live-ai-badge')?.addEventListener('click', () => { openLivePolicyModal(); });
+  $('live-policy-close')?.addEventListener('click', () => {
+    $('live-policy-modal')?.classList.add('hidden');
+  });
+  $('live-policy-modal')?.addEventListener('click', (e) => {
+    if (e.target === $('live-policy-modal')) $('live-policy-modal')?.classList.add('hidden');
+  });
+  $('live-report-close')?.addEventListener('click', () => { closeLiveReportModal(); });
+  $('live-report-cancel')?.addEventListener('click', () => { closeLiveReportModal(); });
+  $('live-report-submit')?.addEventListener('click', () => { submitLiveReport(); });
+  $('live-report-modal')?.addEventListener('click', (e) => {
+    if (e.target === $('live-report-modal')) closeLiveReportModal();
+  });
+  $('live-ban-ack')?.addEventListener('click', () => {
+    $('live-ban-modal')?.classList.add('hidden');
+  });
+  updateLiveAiBadge();
+  updateLiveMediaButtons();
+  updateLiveControls();
+}
+
 function wireEvents() {
+  wireLiveEvents();
   updateChatBadge();
   updateAutoplayButton();
   $('btn-chat').addEventListener('click', () => openChatPanel());
@@ -2722,6 +4838,21 @@ function wireEvents() {
 
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
+    const liveReportModal = $('live-report-modal');
+    if (liveReportModal && !liveReportModal.classList.contains('hidden')) {
+      closeLiveReportModal();
+      return;
+    }
+    const livePolicyModal = $('live-policy-modal');
+    if (livePolicyModal && !livePolicyModal.classList.contains('hidden')) {
+      livePolicyModal.classList.add('hidden');
+      return;
+    }
+    const liveBanModal = $('live-ban-modal');
+    if (liveBanModal && !liveBanModal.classList.contains('hidden')) {
+      liveBanModal.classList.add('hidden');
+      return;
+    }
     const deleteModal = $('delete-chat-modal');
     if (deleteModal && !deleteModal.classList.contains('hidden')) {
       cancelDeleteChat();
