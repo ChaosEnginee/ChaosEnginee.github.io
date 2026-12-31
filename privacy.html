@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0b0618" />
+  <title>Privacy Policy — SparkCord</title>
+  <meta name="description" content="SparkCord Privacy Policy: what data the SparkCord Discord bot, Activity, and SparkCord Live collect, how it is used, shared, retained, and deleted." />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='24' fill='%23ec4899'/%3E%3Ctext y='.9em' x='50%25' text-anchor='middle' font-size='62'%3E%F0%9F%92%98%3C/text%3E%3C/svg%3E" />
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0b0614;
+      --card: rgba(24, 14, 40, 0.92);
+      --border: rgba(236, 72, 153, 0.28);
+      --pink: #ff4f9a;
+      --pink-soft: #fbcfe8;
+      --purple: #7c3aed;
+      --text: #f8f5ff;
+      --muted: #c4b5d9;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; min-height: 100%; }
+    body {
+      font-family: 'Quicksand', Inter, system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif;
+      color: var(--text);
+      line-height: 1.7;
+      background:
+        radial-gradient(circle at 12% 4%, rgba(236, 72, 153, 0.22), transparent 34%),
+        radial-gradient(circle at 90% 82%, rgba(124, 58, 237, 0.28), transparent 40%),
+        linear-gradient(160deg, #090411 0%, #140923 52%, #1b0c2b 100%);
+      background-attachment: fixed;
+      padding: 28px 16px 56px;
+    }
+    main {
+      width: min(860px, 100%);
+      margin: 0 auto;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 24px;
+      box-shadow: 0 24px 70px rgba(0, 0, 0, 0.5), 0 0 50px rgba(236, 72, 153, 0.08);
+      padding: 30px 26px 34px;
+      backdrop-filter: blur(12px);
+    }
+    .brand-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      flex-wrap: wrap; margin-bottom: 20px;
+    }
+    .brand {
+      display: inline-flex; align-items: center; gap: 10px;
+      font-size: 12px; font-weight: 800; letter-spacing: 0.16em; color: #e8d9ff;
+      text-decoration: none;
+    }
+    .brand-dot {
+      display: inline-flex; align-items: center; justify-content: center;
+      width: 30px; height: 30px; border-radius: 10px; font-size: 17px;
+      background: linear-gradient(135deg, var(--pink), var(--purple));
+      box-shadow: 0 8px 20px rgba(236, 72, 153, 0.35);
+    }
+    .back-link {
+      color: var(--pink-soft); text-decoration: none; font-size: 13px; font-weight: 700;
+      border: 1px solid rgba(255, 255, 255, 0.16); background: rgba(255, 255, 255, 0.06);
+      padding: 7px 12px; border-radius: 999px;
+    }
+    .back-link:hover { border-color: rgba(255, 79, 154, 0.6); }
+    h1 {
+      margin: 0 0 6px; font-size: clamp(28px, 5.4vw, 40px); line-height: 1.08;
+      letter-spacing: -0.025em;
+    }
+    h1 .grad {
+      background: linear-gradient(100deg, #ff8fc7, #ff4f9a 46%, #ffb86c);
+      -webkit-background-clip: text; background-clip: text; color: transparent;
+    }
+    .updated { color: var(--muted); font-size: 13px; margin: 0 0 22px; }
+    h2 {
+      color: #ffd1e6; font-size: 19px; margin: 28px 0 8px; line-height: 1.3;
+      letter-spacing: -0.01em;
+    }
+    h3 { color: #f3e8ff; font-size: 15.5px; margin: 18px 0 6px; }
+    p { margin: 0 0 12px; color: #e9e0f7; font-size: 14.5px; }
+    ul, ol { margin: 0 0 12px; padding-left: 22px; color: #e9e0f7; font-size: 14.5px; }
+    li { margin-bottom: 6px; }
+    a { color: #ff9bc8; }
+    a:hover { color: #ffd1e6; }
+    .callout {
+      border: 1px solid rgba(255, 79, 154, 0.35);
+      background: rgba(255, 79, 154, 0.08);
+      border-radius: 14px;
+      padding: 13px 15px;
+      margin: 16px 0 20px;
+      font-size: 14px;
+      color: #ffe4f0;
+    }
+    .callout strong { color: #fff; }
+    table {
+      width: 100%; border-collapse: collapse; margin: 10px 0 16px;
+      font-size: 13.5px; color: #e9e0f7;
+    }
+    th, td {
+      text-align: left; padding: 8px 10px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+      vertical-align: top;
+    }
+    th { color: #ffd1e6; font-weight: 700; }
+    footer.page-foot {
+      margin-top: 32px; padding-top: 18px;
+      border-top: 1px solid rgba(255, 255, 255, 0.1);
+      color: var(--muted); font-size: 12.5px;
+    }
+    footer.page-foot a { font-weight: 700; }
+    @media (max-width: 560px) {
+      main { padding: 22px 17px 26px; border-radius: 20px; }
+      p, ul, ol, table { font-size: 14px; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <div class="brand-row">
+    <a class="brand" href="index.html"><span class="brand-dot">💘</span> SPARKCORD</a>
+    <a class="back-link" href="invite.html">← Back to SparkCord</a>
+  </div>
+
+  <h1><span class="grad">Privacy Policy</span></h1>
+  <p class="updated">Last updated: December 30, 2026</p>
+
+  <div class="callout">
+    <strong>18+ only.</strong> SparkCord is a dating and social Activity for adults. We do not knowingly collect
+    personal information from anyone under 18. If we learn that a user is under 18, we will remove their data and
+    restrict their access. This policy explains what we collect through the SparkCord Discord bot, Activity,
+    website, and SparkCord Live.
+  </div>
+
+  <h2>1. Who We Are</h2>
+  <p>
+    SparkCord is an independent Discord application operated by the SparkCord developer ("we", "us", or "our").
+    For questions or privacy requests, contact us using the details in Section 11. Discord Inc. is a separate
+    company and handles data under its own <a href="https://discord.com/privacy">Privacy Policy</a>.
+  </p>
+
+  <h2>2. Information We Collect</h2>
+
+  <h3>a. Discord account and server information</h3>
+  <ul>
+    <li>Your Discord user ID, username/global name, display name, and avatar as needed to identify you and show bot commands.</li>
+    <li>Server (guild) memberships and mutual-server relationships used to power cross-server matching and hub/server features.</li>
+    <li>Installation and authorization context (for example, whether SparkCord is installed to your user account or a server) so Discord can launch the Activity.</li>
+  </ul>
+
+  <h3>b. SparkCord profile and preferences</h3>
+  <ul>
+    <li>Profile details you provide, such as your chosen display name/handle, age-confirmation flag, gender, pronouns, orientation/preferences, bio, "looking for", "things you love", and dealbreakers.</li>
+    <li>Profile pictures, custom background images, and profile songs (including song title, artist, link, and preview data) that you upload or select.</li>
+    <li>Preferences such as gender filters, "anycord" mode, and matched/blocked users.</li>
+    <li>Invite codes, referral relationships, early-supporter status, and SparkCord+ entitlement or subscription status.</li>
+  </ul>
+
+  <h3>c. Matches, chats, and site interactions</h3>
+  <ul>
+    <li>Match records and Spark Chats, including message content, timestamps, read/unread state, and shared chat identifiers.</li>
+    <li>Reports, blocks, moderation notes, ban records, and related case reference numbers.</li>
+    <li>Standard technical data generated when you use our services, such as request times, request paths, IP address where logged by our server or tunnel infrastructure, browser/user-agent string, and local browser storage used to keep you signed in or remember consent.</li>
+  </ul>
+
+  <h3>d. SparkCord Live (camera and voice)</h3>
+  <ul>
+    <li>Live video and voice streams. These are transmitted peer-to-peer or relayed in memory to the person you are connected with. SparkCord does not record or save your call.</li>
+    <li>Live chat messages, skip events, and in-session reports.</li>
+    <li>Sampled video frames checked in memory by automated moderation. Frames that do not trigger a flag are discarded immediately.</li>
+    <li>If a frame triggers a moderation flag or a user submits a report: a snapshot of the flagged video frame, live chat excerpt, report category, free-text detail you provide, and related metadata. Snapshots and excerpts are stored as moderation evidence only as described in Section 6.</li>
+    <li>To detect ban evasion, we store salted HMAC-SHA256 hashes of device/network signals (IP address and user-agent, and device fingerprint when supplied) linked to moderation records. We do not store raw IP addresses or raw device fingerprints for this purpose.</li>
+  </ul>
+
+  <h3>e. Payments</h3>
+  <ul>
+    <li>Card payments are processed by Stripe. We receive confirmation of payment, amount, currency, session/order ID, and your Discord user ID linked to the order. We do not receive or store full card numbers.</li>
+    <li>Crypto payments are processed through the network and payment providers shown at checkout. We store order details, the cryptocurrency/network, transaction hash, payment address used for the order, and confirmation status.</li>
+    <li>Purchase history and SparkCord+ expiry dates.</li>
+  </ul>
+
+  <h2>3. How We Use Information</h2>
+  <ul>
+    <li>Provide and operate SparkCord: profiles, cards, matching, Spark Chats, profile songs, Live connections, invite and referral rewards, and premium features.</li>
+    <li>Personalize your experience, including filters and preferences.</li>
+    <li>Moderate content and protect users: automated AI checks, reports, evidence review, bans, and ban-evasion detection.</li>
+    <li>Process payments, prevent fraud and abuse, and maintain transaction records.</li>
+    <li>Maintain security, debug errors, enforce our <a href="terms.html">Terms of Service</a>, and comply with legal obligations.</li>
+    <li>Send service-related messages in Discord (for example, match notifications, rewards, moderation notices, or payment confirmations).</li>
+  </ul>
+
+  <h3>Legal bases (where GDPR/UK GDPR applies)</h3>
+  <p>
+    We rely on: performance of a contract (providing SparkCord and paid features); legitimate interests
+    (safety, moderation, security, fraud prevention, and improving the service); consent (camera/microphone
+    use in SparkCord Live and optional processing where required); and legal obligation (tax, accounting,
+    and responding to lawful requests).
+  </p>
+
+  <h2>4. How We Share Information</h2>
+  <ul>
+    <li><strong>With other SparkCord users:</strong> your profile card, handle, bio, pictures, songs, matches, Live stream, live chat, and Spark Chat messages are shown to users you interact with. Your Discord username/ID is not displayed in Activity cards or Live payloads.</li>
+    <li><strong>Discord:</strong> we use Discord's API and bot/Activity platform to operate the service and may report serious violations to Discord.</li>
+    <li><strong>Service providers:</strong> Stripe and crypto payment processors; hosting, static site, and tunnel providers; automated moderation model providers. Providers process data on our behalf or under their own terms.</li>
+    <li><strong>Safety and legal:</strong> we may disclose information if required by law, to protect the safety of users or the public, to investigate abuse, or in connection with suspected child sexual abuse material or imminent harm.</li>
+    <li><strong>No sale of personal data.</strong> We do not sell your personal information or share it for cross-context behavioural advertising.</li>
+  </ul>
+
+  <h2>5. Automated Moderation and AI</h2>
+  <p>
+    SparkCord Live uses automated moderation to check sampled video frames and live chat for nudity, sexual
+    content, harassment, abuse, threats, and suspected underage participants. AI outputs may flag content for
+    review or trigger automatic restriction. You can report users and appeal moderation actions via the contact
+    details below. We do not use your Live video to train our own models.
+  </p>
+
+  <h2>6. Retention and Deletion</h2>
+  <p>
+    We keep personal data only as long as needed for the purposes described above. The current retention schedule
+    for Live moderation evidence and safety records is:
+  </p>
+  <table>
+    <thead>
+      <tr><th>Record</th><th>Retention period</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Report metadata (open + closed)</td><td>180 days</td></tr>
+      <tr><td>Standard report evidence (snapshot + chat excerpt)</td><td>30 days</td></tr>
+      <tr><td>AI-flagged frame evidence</td><td>14 days</td></tr>
+      <tr><td>Suspected underage / sexual content quarantine</td><td>Up to 1,825 days (5 years), access restricted to the bot owner</td></tr>
+      <tr><td>Closed ban records after ban expiry</td><td>180 days</td></tr>
+      <tr><td>Identity hashes (device/IP/user-agent)</td><td>90 days</td></tr>
+    </tbody>
+  </table>
+  <p>
+    Unflagged Live frames are discarded immediately, and Live video/voice is not recorded. Profile data is kept
+    while you use SparkCord and until you request deletion. Spark Chat messages are kept until the chat is deleted
+    (which removes the shared match and messages) or you request deletion. Payment records are kept as required
+    for accounting, tax, fraud prevention, and chargeback handling. Residual backups and logs may persist for a
+    limited period before being overwritten.
+  </p>
+
+  <h2>7. Security</h2>
+  <p>
+    We use administrative and technical safeguards designed to protect your data, including access controls,
+    private file permissions for evidence storage, and salted HMAC-SHA256 hashing for IP and device signals used
+    in ban enforcement. No method of transmission or storage is completely secure, so we cannot guarantee absolute
+    security.
+  </p>
+
+  <h2>8. Your Choices and Rights</h2>
+  <ul>
+    <li>You can edit your profile, remove your profile song or picture, and delete Spark Chats in SparkCord.</li>
+    <li>You can deauthorize SparkCord in Discord under <strong>User Settings → Authorized Apps</strong>, and remove the app from servers you manage.</li>
+    <li>Depending on where you live, you may have the right to access, correct, delete, port, or restrict processing of your personal data, object to processing, withdraw consent, and lodge a complaint with your local data protection authority.</li>
+    <li>To exercise a right, contact us below. We may need to verify your Discord account before acting on a request. Some records (for example, active bans or legal/financial records) may be retained where permitted or required by law.</li>
+  </ul>
+
+  <h2>9. Children's Privacy</h2>
+  <p>
+    SparkCord is strictly for users aged 18 and older. We do not knowingly collect personal information from
+    children. If you believe someone under 18 is using SparkCord, report it in the Activity or contact us and we
+    will investigate, remove the data, and restrict access.
+  </p>
+
+  <h2>10. International Transfers and Changes</h2>
+  <p>
+    SparkCord is operated using service providers that may process data in countries other than yours, including
+    the United States. Where required, we rely on appropriate safeguards for such transfers. We may update this
+    Privacy Policy; the "Last updated" date shows when it changed. Material changes will be notified through
+    SparkCord or the bot where appropriate.
+  </p>
+
+  <h2>11. Contact</h2>
+  <ul>
+    <li>Discord: <strong>@skidoof</strong> (app owner)</li>
+    <li>GitHub: <a href="https://github.com/ChaosEnginee/ChaosEnginee.github.io/issues">ChaosEnginee/ChaosEnginee.github.io issues</a></li>
+  </ul>
+
+  <footer class="page-foot">
+    <a href="terms.html">Terms of Service</a> · <a href="privacy.html">Privacy Policy</a> · <a href="invite.html">SparkCord</a><br />
+    SparkCord is an independent 18+ Discord application and is not affiliated with Discord Inc.
+  </footer>
+</main>
+</body>
+</html>

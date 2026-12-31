@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0b0618" />
+  <title>Terms of Service — SparkCord</title>
+  <meta name="description" content="SparkCord Terms of Service: eligibility, acceptable use, SparkCord Live safety rules, moderation, SparkCord+ payments, and contact information." />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='24' fill='%23ec4899'/%3E%3Ctext y='.9em' x='50%25' text-anchor='middle' font-size='62'%3E%F0%9F%92%98%3C/text%3E%3C/svg%3E" />
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0b0614;
+      --card: rgba(24, 14, 40, 0.92);
+      --border: rgba(236, 72, 153, 0.28);
+      --pink: #ff4f9a;
+      --pink-soft: #fbcfe8;
+      --purple: #7c3aed;
+      --text: #f8f5ff;
+      --muted: #c4b5d9;
+      --warning: #fbbf24;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; min-height: 100%; }
+    body {
+      font-family: 'Quicksand', Inter, system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif;
+      color: var(--text);
+      line-height: 1.7;
+      background:
+        radial-gradient(circle at 12% 4%, rgba(236, 72, 153, 0.22), transparent 34%),
+        radial-gradient(circle at 90% 82%, rgba(124, 58, 237, 0.28), transparent 40%),
+        linear-gradient(160deg, #090411 0%, #140923 52%, #1b0c2b 100%);
+      background-attachment: fixed;
+      padding: 28px 16px 56px;
+    }
+    main {
+      width: min(860px, 100%);
+      margin: 0 auto;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 24px;
+      box-shadow: 0 24px 70px rgba(0, 0, 0, 0.5), 0 0 50px rgba(236, 72, 153, 0.08);
+      padding: 30px 26px 34px;
+      backdrop-filter: blur(12px);
+    }
+    .brand-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      flex-wrap: wrap; margin-bottom: 20px;
+    }
+    .brand {
+      display: inline-flex; align-items: center; gap: 10px;
+      font-size: 12px; font-weight: 800; letter-spacing: 0.16em; color: #e8d9ff;
+      text-decoration: none;
+    }
+    .brand-dot {
+      display: inline-flex; align-items: center; justify-content: center;
+      width: 30px; height: 30px; border-radius: 10px; font-size: 17px;
+      background: linear-gradient(135deg, var(--pink), var(--purple));
+      box-shadow: 0 8px 20px rgba(236, 72, 153, 0.35);
+    }
+    .back-link {
+      color: var(--pink-soft); text-decoration: none; font-size: 13px; font-weight: 700;
+      border: 1px solid rgba(255, 255, 255, 0.16); background: rgba(255, 255, 255, 0.06);
+      padding: 7px 12px; border-radius: 999px;
+    }
+    .back-link:hover { border-color: rgba(255, 79, 154, 0.6); }
+    h1 {
+      margin: 0 0 6px; font-size: clamp(28px, 5.4vw, 40px); line-height: 1.08;
+      letter-spacing: -0.025em;
+    }
+    h1 .grad {
+      background: linear-gradient(100deg, #ff8fc7, #ff4f9a 46%, #ffb86c);
+      -webkit-background-clip: text; background-clip: text; color: transparent;
+    }
+    .updated { color: var(--muted); font-size: 13px; margin: 0 0 22px; }
+    h2 {
+      color: #ffd1e6; font-size: 19px; margin: 28px 0 8px; line-height: 1.3;
+      letter-spacing: -0.01em;
+    }
+    h3 { color: #f3e8ff; font-size: 15.5px; margin: 18px 0 6px; }
+    p { margin: 0 0 12px; color: #e9e0f7; font-size: 14.5px; }
+    ul, ol { margin: 0 0 12px; padding-left: 22px; color: #e9e0f7; font-size: 14.5px; }
+    li { margin-bottom: 6px; }
+    a { color: #ff9bc8; }
+    a:hover { color: #ffd1e6; }
+    .callout {
+      border: 1px solid rgba(251, 191, 36, 0.35);
+      background: rgba(251, 191, 36, 0.08);
+      border-radius: 14px;
+      padding: 13px 15px;
+      margin: 16px 0 20px;
+      font-size: 14px;
+      color: #fde9b8;
+    }
+    .callout strong { color: #fff; }
+    table {
+      width: 100%; border-collapse: collapse; margin: 10px 0 16px;
+      font-size: 13.5px; color: #e9e0f7;
+    }
+    th, td {
+      text-align: left; padding: 8px 10px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+      vertical-align: top;
+    }
+    th { color: #ffd1e6; font-weight: 700; }
+    footer.page-foot {
+      margin-top: 32px; padding-top: 18px;
+      border-top: 1px solid rgba(255, 255, 255, 0.1);
+      color: var(--muted); font-size: 12.5px;
+    }
+    footer.page-foot a { font-weight: 700; }
+    @media (max-width: 560px) {
+      main { padding: 22px 17px 26px; border-radius: 20px; }
+      p, ul, ol, table { font-size: 14px; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <div class="brand-row">
+    <a class="brand" href="index.html"><span class="brand-dot">💘</span> SPARKCORD</a>
+    <a class="back-link" href="invite.html">← Back to SparkCord</a>
+  </div>
+
+  <h1><span class="grad">Terms of Service</span></h1>
+  <p class="updated">Last updated: December 30, 2026</p>
+
+  <div class="callout">
+    <strong>SparkCord is an 18+ service.</strong> By using the SparkCord Discord bot, Activity, website,
+    or SparkCord Live, you confirm that you are at least 18 years old and that you agree to these Terms
+    and to Discord's Terms of Service and Community Guidelines.
+  </div>
+
+  <h2>1. About SparkCord</h2>
+  <p>
+    SparkCord ("SparkCord", "we", "us", or "our") is a Discord-based social and dating experience that
+    includes anonymous profile cards, matching, private Spark Chats, profile songs and pictures, invite
+    and referral rewards, SparkCord+ premium features, and SparkCord Live video and voice chat. SparkCord
+    is an independent developer application and is not affiliated with, endorsed by, or operated by Discord Inc.
+  </p>
+  <p>
+    Using SparkCord requires a Discord account and depends on Discord's platform, which we do not control.
+    We may change, pause, or discontinue any part of SparkCord at any time.
+  </p>
+
+  <h2>2. Eligibility and Your Account</h2>
+  <ul>
+    <li>You must be at least 18 years old to use SparkCord. You may not use SparkCord if you are under 18 or if your Discord account is not permitted to access age-restricted content.</li>
+    <li>You must comply with Discord's Terms of Service, Community Guidelines, and any applicable laws in your location.</li>
+    <li>You are responsible for activity on your Discord account. Keep your Discord account secure; we cannot protect an account you have compromised.</li>
+    <li>You may not use SparkCord if you have been banned from SparkCord or SparkCord Live, or if we have previously terminated your access for violations.</li>
+  </ul>
+
+  <h2>3. Profiles, Matches, and Anonymity</h2>
+  <ul>
+    <li>SparkCord profiles use a chosen display name or handle. This is a social display label, <strong>not true anonymity</strong>: we store your Discord account identifier and use it to operate the service, prevent abuse, and enforce these Terms.</li>
+    <li>Matches, profile details, and Spark Chats are shared with the people you match with or interact with. Do not include information in your profile or chats that you are not comfortable sharing.</li>
+    <li>You are responsible for the content you upload or send, including pictures, profile songs, background images, text, and messages. You must have the rights needed to use that content.</li>
+    <li>Deleting a chat removes the shared match and its messages from SparkCord. Reports, bans, and moderation records are retained as described in our <a href="privacy.html">Privacy Policy</a>.</li>
+  </ul>
+
+  <h2>4. Acceptable Use</h2>
+  <p>You agree not to use SparkCord to do any of the following:</p>
+  <ul>
+    <li>Be under 18, misrepresent your age, or help anyone under 18 access SparkCord.</li>
+    <li>Post, send, stream, request, or solicit nudity, sexual acts, or sexual content on SparkCord Live.</li>
+    <li>Create, share, or request sexual content involving minors, or any content that sexualizes minors. We report apparent child sexual abuse material to Discord and appropriate authorities.</li>
+    <li>Harass, threaten, stalk, bully, dox, or encourage violence or self-harm against anyone.</li>
+    <li>Promote hate, slurs, or discrimination based on protected characteristics.</li>
+    <li>Share non-consensual intimate imagery, record or redistribute another person's live video or voice without their consent, or expose another person's private information.</li>
+    <li>Impersonate others, scam, phish, spam, advertise, or run fraudulent schemes.</li>
+    <li>Upload malware, exploit the service, attempt unauthorised access, reverse engineer security controls, or interfere with other users.</li>
+    <li>Use bots, scripts, or automation to bypass age checks, rate limits, bans, or safety systems.</li>
+    <li>Violate any law or Discord policy.</li>
+  </ul>
+
+  <h2>5. SparkCord Live: Camera, Voice, and Safety</h2>
+  <ul>
+    <li><strong>Consent required.</strong> Only turn on your camera or microphone if you consent to participating in live video/voice chat and to automated safety checks.</li>
+    <li><strong>No nudity or sexual content.</strong> SparkCord Live is for meeting and talking face to face. Nudity, sexual acts, and sexual content are prohibited and may result in immediate suspension or a ban.</li>
+    <li><strong>No recording by SparkCord.</strong> Live calls are peer-to-peer or relayed in memory and are not recorded by SparkCord. You still may not record, screenshot, or share another person's stream without their consent.</li>
+    <li><strong>Automated moderation.</strong> Sampled video frames and live chat are checked by automated moderation in memory. Frames that do not trigger a flag are discarded immediately. Flagged frames, reported snapshots, and chat excerpts may be retained as case evidence under our evidence retention schedule.</li>
+    <li><strong>Camera in a browser tab.</strong> Discord may block camera and microphone access inside the embedded Activity. Where offered, SparkCord's browser handoff page lets you continue with the same SparkCord account and remains subject to these Terms and our Privacy Policy.</li>
+    <li><strong>Reports and bans.</strong> You can skip, report, and block. Violations can suspend or ban your access to SparkCord Live or the wider SparkCord Activity. We use salted hashes of device and network signals to detect ban evasion; we do not store raw IP addresses or raw device fingerprints for this purpose.</li>
+  </ul>
+
+  <h2>6. Moderation and Enforcement</h2>
+  <p>
+    We may review reports, automated moderation flags, and evidence, and may remove content, limit features,
+    suspend Live access, ban your SparkCord Activity access, or report conduct to Discord or law enforcement
+    where appropriate. We are not obligated to monitor every interaction, and we do not guarantee that any
+    content or user will be removed. Enforcement decisions are made at our discretion to protect users.
+  </p>
+  <p>
+    If you believe a moderation action was a mistake, contact us through the contact details below and include
+    your Discord user ID and any ban or report reference number shown to you.
+  </p>
+
+  <h2>7. SparkCord+ and Payments</h2>
+  <ul>
+    <li><strong>SparkCord+</strong> is an optional premium upgrade that unlocks features such as profile songs, custom image backgrounds, gender filters, and other features we may add or change.</li>
+    <li>The standard price is <strong>US$9.99 per 30-day period</strong>, unless a different price is clearly shown at checkout. SparkCord+ passes are currently one-time purchases that add 30 days of access and stack onto any remaining SparkCord+ time; they do not auto-renew unless the checkout page expressly says otherwise.</li>
+    <li>Card payments are processed by Stripe. Crypto payments are processed through the networks and payment providers shown at checkout. We do not receive or store full card numbers.</li>
+    <li>Promotional grants, referral rewards, and early-supporter grants are limited-time offers governed by the terms shown in the bot and may not be transferred, sold, or redeemed for cash.</li>
+    <li>Crypto transactions are irreversible once confirmed. Except where required by applicable law or where we expressly decide otherwise, payments are non-refundable. Contact us if you were charged in error or did not receive your purchase.</li>
+    <li>We may change SparkCord+ features, pricing, or availability prospectively. Changes do not shorten time you have already purchased.</li>
+  </ul>
+
+  <h2>8. Third-Party Services</h2>
+  <p>
+    SparkCord relies on Discord, hosting and tunnel providers, Stripe and crypto payment processors,
+    automated moderation providers, and other third-party services. Their own terms and privacy practices apply
+    to their services. We are not responsible for outages, changes, or actions of third-party platforms.
+  </p>
+
+  <h2>9. Disclaimers</h2>
+  <p>
+    SparkCord is provided on an "as is" and "as available" basis to the fullest extent permitted by law.
+    We do not guarantee that SparkCord will be uninterrupted, error-free, or secure, that you will be matched
+    with anyone, or that any user is who they claim to be. You are responsible for your interactions with others,
+    including decisions about sharing personal information or meeting someone in person. Always use caution.
+  </p>
+
+  <h2>10. Limitation of Liability</h2>
+  <p>
+    To the fullest extent permitted by law, SparkCord and its developer will not be liable for any indirect,
+    incidental, special, consequential, or punitive damages, or for any loss of data, profits, or goodwill
+    arising from your use of SparkCord. Our total liability for any claim relating to SparkCord will not exceed
+    the greater of (a) the amount you paid us in the 3 months before the claim arose, or (b) US$25.
+    Nothing in these Terms limits liability that cannot be limited by law.
+  </p>
+
+  <h2>11. Indemnity</h2>
+  <p>
+    You agree to indemnify and hold harmless the SparkCord developer from claims, damages, losses, and expenses
+    (including reasonable legal fees) arising out of your use of SparkCord, your content, or your violation of
+    these Terms or the rights of another person.
+  </p>
+
+  <h2>12. Termination</h2>
+  <p>
+    You may stop using SparkCord at any time. We may suspend or terminate your access if you violate these Terms,
+    if we believe your use creates risk or legal exposure, or if we discontinue the service. Sections that by
+    their nature should survive termination (including content licences, moderation records, disclaimers,
+    limitation of liability, and indemnity) will survive.
+  </p>
+
+  <h2>13. Changes to These Terms</h2>
+  <p>
+    We may update these Terms. The "Last updated" date at the top shows when they changed. If changes are
+    material, we will try to provide notice through SparkCord or the bot. Continued use after changes take
+    effect means you accept the updated Terms.
+  </p>
+
+  <h2>14. Contact</h2>
+  <p>
+    Questions, moderation appeals, refund requests, and legal notices can be sent to the SparkCord developer:
+  </p>
+  <ul>
+    <li>Discord: <strong>@skidoof</strong> (app owner)</li>
+    <li>GitHub: <a href="https://github.com/ChaosEnginee/ChaosEnginee.github.io/issues">ChaosEnginee/ChaosEnginee.github.io issues</a></li>
+  </ul>
+
+  <footer class="page-foot">
+    <a href="terms.html">Terms of Service</a> · <a href="privacy.html">Privacy Policy</a> · <a href="invite.html">SparkCord</a><br />
+    SparkCord is an independent 18+ Discord application and is not affiliated with Discord Inc.
+  </footer>
+</main>
+</body>
+</html>
