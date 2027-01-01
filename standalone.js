@@ -99,7 +99,16 @@
     if (handoff) {
       window.addEventListener('message', function (event) {
         if (event.origin !== window.location.origin) return;
-        if (event.data && event.data.type === 'sparkcord-standalone-ready') cleanTopUrl();
+        if (event.data && event.data.type === 'sparkcord-standalone-ready') {
+          cleanTopUrl();
+          try {
+            if (window.parent && window.parent !== window) {
+              window.parent.postMessage({ type: 'sparkcord-standalone-ready' }, '*');
+            }
+          } catch (err) {
+            /* parent may be cross-origin or unreachable */
+          }
+        }
       });
     }
 
