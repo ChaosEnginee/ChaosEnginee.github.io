@@ -747,6 +747,8 @@ async function boot() {
       showBannedScreen(err.message, err.ban || (err.data && err.data.ban));
     } else if (err.code === 'multi_user' || err.code === 'multi_user_no_oauth') {
       showError('Launch SparkCord privately', err.message);
+    } else if (err.code === 'age_channel') {
+      showError('SparkCord is 18+', err.message || 'Open SparkCord from an age-restricted channel.');
     } else if (err.code === 'instance_not_found' || err.code === 'session_expired') {
       showError('Activity session expired', err.message || 'Close this Activity and launch it again from Discord.');
     } else if (err.code === 'timeout' || (err && err.name === 'AbortError')) {
