@@ -784,6 +784,7 @@ body {
   align-items: center;
   justify-content: center;
 }
+.card-stack:empty { display: none; }
 
 .swipe-card {
   --x: 0px;

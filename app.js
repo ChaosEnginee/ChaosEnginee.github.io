@@ -1241,6 +1241,7 @@ async function renderStack() {
   const top = state.deck[0];
   if (!top) {
     stack.innerHTML = '';
+    stack.classList.add('hidden');
     updateDeckCount();
     updateSharedPill(null);
     if (empty) empty.classList.remove('hidden');
@@ -1250,6 +1251,7 @@ async function renderStack() {
     return;
   }
 
+  stack.classList.remove('hidden');
   if (empty) empty.classList.add('hidden');
   if (actionBar) actionBar.classList.remove('hidden');
   updateDeckCount();
@@ -5061,13 +5063,10 @@ function renderSparkLounge() {
     const again = makeEl('button', 'btn btn-ghost', '🔁 Play again');
     again.type = 'button';
     again.dataset.sparkAction = 'again';
-    const live = makeEl('button', 'btn btn-ghost', '📹 Try Live');
+    const live = makeEl('button', 'btn btn-primary', '📹 Try Live');
     live.type = 'button';
     live.dataset.sparkAction = 'live';
-    const refresh = makeEl('button', 'btn btn-primary', '🔄 Refresh deck');
-    refresh.type = 'button';
-    refresh.dataset.sparkAction = 'refresh';
-    actions.append(again, live, refresh);
+    actions.append(again, live);
     wrap.appendChild(actions);
     body.appendChild(wrap);
     return;
@@ -5129,8 +5128,6 @@ function wireSparkLounge() {
         renderSparkLounge();
       } else if (action === 'live') {
         openLiveScreen();
-      } else if (action === 'refresh') {
-        if (!state.loadingDeck) loadDeck();
       }
       return;
     }
