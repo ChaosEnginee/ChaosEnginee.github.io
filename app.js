@@ -4910,13 +4910,265 @@ function wireLiveEvents() {
   updateLiveControls();
 }
 
+const SPARK_LOUNGE_KEY = 'sparkcord_spark_lounge_v1';
+const SPARK_LOUNGE_QUESTIONS = [
+  {
+    q: 'Ideal Friday night?',
+    hint: 'No wrong answers — pick what sounds like you.',
+    a: { emoji: '🛋️', label: 'Cozy night in' },
+    b: { emoji: '🪩', label: 'Out with friends' },
+  },
+  {
+    q: 'First date vibe?',
+    hint: 'What would actually win you over?',
+    a: { emoji: '☕', label: 'Coffee & deep talk' },
+    b: { emoji: '🎨', label: 'Adventure / surprise plan' },
+  },
+  {
+    q: 'Your texting style?',
+    hint: 'Be honest…',
+    a: { emoji: '🐢', label: 'Slow & thoughtful' },
+    b: { emoji: '📱', label: 'Instant banter' },
+  },
+  {
+    q: 'Your perfect playlist?',
+    hint: 'Aux cord is yours.',
+    a: { emoji: '🎧', label: 'Soft & dreamy' },
+    b: { emoji: '🔥', label: 'Loud & high energy' },
+  },
+  {
+    q: 'Go-to date snack?',
+    hint: 'The important stuff.',
+    a: { emoji: '🍿', label: 'Movie marathon' },
+    b: { emoji: '🍜', label: 'Late-night food run' },
+  },
+  {
+    q: 'What hooks you first?',
+    hint: 'Last one — make it count.',
+    a: { emoji: '💬', label: 'A kind message' },
+    b: { emoji: '😂', label: 'A great comeback' },
+  },
+];
+const SPARK_LOUNGE_RESULTS = [
+  {
+    max: 1,
+    emoji: '🕯️',
+    title: 'Cozy Romantic',
+    desc: 'You’re all about soft lighting, deep talks, and someone who actually texts back. Your spark is a slow burn that feels like home.',
+  },
+  {
+    max: 3,
+    emoji: '🌅',
+    title: 'Golden Hour Sweetheart',
+    desc: 'Warm, easygoing, and a little adventurous — you make ordinary plans feel like a plot twist. You’re equal parts comfort and butterflies.',
+  },
+  {
+    max: 5,
+    emoji: '🌃',
+    title: 'Neon Night Owl',
+    desc: 'High energy, playful banter, and spontaneous plans. You need someone who can keep up with your chaos and still make you laugh at 2am.',
+  },
+  {
+    max: 6,
+    emoji: '🪩',
+    title: 'Main Character Energy',
+    desc: 'You’re the plan, the playlist, and the punchline. You want a co-star who matches your pace — and can steal the spotlight sometimes.',
+  },
+];
+const loungeState = {
+  step: 0,
+  answers: [],
+  result: null,
+  locked: false,
+  timer: null,
+};
+
+function sparkLoungeDateKey(date = new Date()) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function loadSparkLoungeStats() {
+  try {
+    const raw = window.localStorage.getItem(SPARK_LOUNGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    const streak = Number(parsed.streak);
+    const plays = Number(parsed.plays);
+    return {
+      lastPlayed: typeof parsed.lastPlayed === 'string' ? parsed.lastPlayed : '',
+      streak: Number.isFinite(streak) && streak > 0 ? Math.floor(streak) : 0,
+      plays: Number.isFinite(plays) && plays > 0 ? Math.floor(plays) : 0,
+    };
+  } catch (err) {
+    return { lastPlayed: '', streak: 0, plays: 0 };
+  }
+}
+
+function saveSparkLoungeStats(stats) {
+  try {
+    window.localStorage.setItem(SPARK_LOUNGE_KEY, JSON.stringify(stats));
+  } catch (err) {
+    /* storage unavailable — game still works for this session */
+  }
+}
+
+function recordSparkLoungePlay() {
+  const stats = loadSparkLoungeStats();
+  const today = sparkLoungeDateKey();
+  if (stats.lastPlayed !== today) {
+    const yesterday = new Date();
+    yesterday.setDate(yesterday.getDate() - 1);
+    stats.streak = stats.lastPlayed === sparkLoungeDateKey(yesterday) ? stats.streak + 1 : 1;
+    stats.lastPlayed = today;
+  }
+  stats.plays += 1;
+  saveSparkLoungeStats(stats);
+  return stats;
+}
+
+function renderSparkLoungeStreak() {
+  const pill = $('spark-streak');
+  if (!pill) return;
+  const stats = loadSparkLoungeStats();
+  if (stats.streak > 0) {
+    pill.textContent = `🔥 ${stats.streak}-day streak`;
+    pill.classList.remove('hidden');
+  } else {
+    pill.classList.add('hidden');
+  }
+}
+
+function renderSparkLounge() {
+  renderSparkLoungeStreak();
+  const body = $('spark-game-body');
+  if (!body) return;
+  body.innerHTML = '';
+
+  if (loungeState.result) {
+    const result = loungeState.result;
+    const wrap = makeEl('div', 'spark-result');
+    wrap.appendChild(makeEl('div', 'spark-result-emoji', result.emoji));
+    wrap.appendChild(makeEl('h3', 'spark-result-title', result.title));
+    wrap.appendChild(makeEl('p', 'spark-result-desc', result.desc));
+    const streakLine = result.stats && result.stats.streak > 1
+      ? `🔥 ${result.stats.streak}-day streak · played ${result.stats.plays} time${result.stats.plays === 1 ? '' : 's'}`
+      : `✨ Your vibe is saved for today · played ${result.stats ? result.stats.plays : 1} time${result.stats && result.stats.plays === 1 ? '' : 's'}`;
+    wrap.appendChild(makeEl('div', 'spark-result-meta', streakLine));
+
+    const actions = makeEl('div', 'spark-result-actions');
+    const again = makeEl('button', 'btn btn-ghost', '🔁 Play again');
+    again.type = 'button';
+    again.dataset.sparkAction = 'again';
+    const live = makeEl('button', 'btn btn-ghost', '📹 Try Live');
+    live.type = 'button';
+    live.dataset.sparkAction = 'live';
+    const refresh = makeEl('button', 'btn btn-primary', '🔄 Refresh deck');
+    refresh.type = 'button';
+    refresh.dataset.sparkAction = 'refresh';
+    actions.append(again, live, refresh);
+    wrap.appendChild(actions);
+    body.appendChild(wrap);
+    return;
+  }
+
+  const total = SPARK_LOUNGE_QUESTIONS.length;
+  const step = Math.min(Math.max(loungeState.step, 0), total - 1);
+  const question = SPARK_LOUNGE_QUESTIONS[step];
+
+  const progress = makeEl('div', 'spark-game-progress');
+  progress.appendChild(makeEl('span', '', `Question ${step + 1} of ${total}`));
+  const bar = makeEl('div', 'spark-game-progress-bar');
+  const fill = makeEl('div', 'spark-game-progress-fill');
+  fill.style.width = `${Math.round((step / total) * 100)}%`;
+  bar.appendChild(fill);
+  progress.appendChild(bar);
+
+  body.appendChild(progress);
+  body.appendChild(makeEl('p', 'spark-game-question', question.q));
+  body.appendChild(makeEl('p', 'spark-game-hint', question.hint));
+
+  const choices = makeEl('div', 'spark-game-choices');
+  [
+    { value: '0', choice: question.a },
+    { value: '1', choice: question.b },
+  ].forEach(({ value, choice }) => {
+    const btn = makeEl('button', 'spark-choice');
+    btn.type = 'button';
+    btn.dataset.sparkChoice = value;
+    btn.disabled = loungeState.locked;
+    btn.appendChild(makeEl('span', 'spark-choice-emoji', choice.emoji));
+    btn.appendChild(makeEl('span', '', choice.label));
+    choices.appendChild(btn);
+  });
+  body.appendChild(choices);
+}
+
+function finishSparkLounge() {
+  const score = loungeState.answers.reduce((sum, value) => sum + (value === 1 ? 1 : 0), 0);
+  const result = SPARK_LOUNGE_RESULTS.find((entry) => score <= entry.max) || SPARK_LOUNGE_RESULTS[SPARK_LOUNGE_RESULTS.length - 1];
+  const stats = recordSparkLoungePlay();
+  loungeState.result = { ...result, score, stats };
+  renderSparkLounge();
+}
+
+function wireSparkLounge() {
+  const body = $('spark-game-body');
+  if (!body) return;
+  body.addEventListener('click', (e) => {
+    const actionEl = e.target.closest('[data-spark-action]');
+    if (actionEl) {
+      const action = actionEl.dataset.sparkAction;
+      if (action === 'again') {
+        if (loungeState.timer) clearTimeout(loungeState.timer);
+        loungeState.step = 0;
+        loungeState.answers = [];
+        loungeState.result = null;
+        loungeState.locked = false;
+        renderSparkLounge();
+      } else if (action === 'live') {
+        openLiveScreen();
+      } else if (action === 'refresh') {
+        if (!state.loadingDeck) loadDeck();
+      }
+      return;
+    }
+
+    const choiceBtn = e.target.closest('[data-spark-choice]');
+    if (!choiceBtn || loungeState.locked || loungeState.result) return;
+    const value = choiceBtn.dataset.sparkChoice === '1' ? 1 : 0;
+    const stepAtClick = loungeState.step;
+    loungeState.locked = true;
+    loungeState.answers[stepAtClick] = value;
+    body.querySelectorAll('.spark-choice').forEach((btn) => {
+      btn.disabled = true;
+      if (btn === choiceBtn) btn.classList.add('is-picked');
+    });
+    loungeState.timer = setTimeout(() => {
+      loungeState.timer = null;
+      if (loungeState.step !== stepAtClick) return;
+      loungeState.locked = false;
+      if (stepAtClick + 1 < SPARK_LOUNGE_QUESTIONS.length) {
+        loungeState.step = stepAtClick + 1;
+        renderSparkLounge();
+      } else {
+        finishSparkLounge();
+      }
+    }, 230);
+  });
+  renderSparkLounge();
+}
+
 function wireEvents() {
+  wireSparkLounge();
   wireLiveEvents();
   updateChatBadge();
   updateAutoplayButton();
   $('btn-chat').addEventListener('click', () => openChatPanel());
   $('btn-my-profile').addEventListener('click', () => openOwnProfileModal());
   $('empty-chats').addEventListener('click', () => openChatPanel());
+  $('empty-live')?.addEventListener('click', () => { openLiveScreen(); });
   $('chat-back').addEventListener('click', () => closeChatPanel());
   $('chat-refresh').addEventListener('click', async () => {
     const btn = $('chat-refresh');

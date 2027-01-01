@@ -18,7 +18,7 @@
   <meta name="twitter:title" content="SparkCord — Find your spark." />
   <meta name="twitter:description" content="Anonymous matching inside Discord. Profile cards, profile songs, private chats. 18+. First 50 signups get 1 month of SparkCord+." />
   <meta name="twitter:image" content="https://chaosenginee.github.io/og-card.png" />
-  <link rel="stylesheet" href="/styles.css?v=20261230d" />
+  <link rel="stylesheet" href="/styles.css?v=20261231a" />
 </head>
 <body>
   <div id="app">
@@ -185,13 +185,23 @@
           <span>Shuffling the deck…</span>
         </div>
         <div id="empty-state" class="empty-state hidden">
-          <div class="empty-emoji">🌙</div>
-          <h2>That’s everyone in your deck right now</h2>
-          <p class="muted">Passed profiles come back after 24 hours, and new people appear as soon as they finish a profile and confirm 18+.</p>
-          <div class="stack-buttons row">
-            <button id="empty-chats" class="btn btn-ghost">💬 Chats</button>
-            <button id="empty-prefs" class="btn btn-ghost">⚙️ Preferences</button>
-            <button id="empty-refresh" class="btn btn-primary">🔄 Refresh deck</button>
+          <div class="empty-hero">
+            <div class="empty-emoji">🌙</div>
+            <h2>That’s everyone in your deck right now</h2>
+            <p class="muted">Passed profiles come back after 24 hours, and new people appear as soon as they finish a profile and confirm 18+.</p>
+          </div>
+          <div id="spark-game" class="spark-game" aria-live="polite">
+            <div class="spark-game-top">
+              <span class="spark-game-kicker">✨ WHILE YOU WAIT</span>
+              <span id="spark-streak" class="spark-streak hidden"></span>
+            </div>
+            <div id="spark-game-body" class="spark-game-body"></div>
+          </div>
+          <div class="stack-buttons row empty-actions">
+            <button id="empty-chats" class="btn btn-ghost" type="button">💬 Chats</button>
+            <button id="empty-live" class="btn btn-ghost" type="button">📹 Go Live</button>
+            <button id="empty-prefs" class="btn btn-ghost" type="button">⚙️ Preferences</button>
+            <button id="empty-refresh" class="btn btn-primary" type="button">🔄 Refresh deck</button>
           </div>
         </div>
       </main>
@@ -516,6 +526,6 @@
     </div>
   </div>
 
-  <script type="module" src="/bundle.js?v=20261230d"></script>
+  <script type="module" src="/bundle.js?v=20261231a"></script>
 </body>
 </html>
