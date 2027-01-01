@@ -3667,11 +3667,14 @@ async function openLiveInBrowser() {
       json: { fingerprint: getDeviceFingerprint() },
       timeoutMs: 15000,
     });
-    const standalonePath = /(^|\.)discordsays\.com$/i.test(window.location.hostname) ? '/standalone.html' : '/live.html';
-    const url = new URL(standalonePath, window.location.origin);
-    url.searchParams.set('handoff', data.code);
-    url.searchParams.set('consent', '1');
-    const opened = await openLink(url.toString());
+    let liveUrl = data.hosted_url;
+    if (!liveUrl) {
+      const url = new URL('/standalone.html', 'https://chaosenginee.github.io');
+      url.searchParams.set('handoff', data.code);
+      url.searchParams.set('consent', '1');
+      liveUrl = url.toString();
+    }
+    const opened = await openLink(liveUrl);
     if (!opened) {
       showLiveConsentError('Could not open a browser tab. Allow popups for this Activity or tap the button again.');
       return;
@@ -5333,5 +5336,12 @@ function wireEvents() {
   });
 }
 
-wireEvents();
-boot();
+if (/(^|\.)chaosenginee\.github\.io$/i.test(window.location.hostname)) {
+  const hostedTarget = new URL('/standalone.html', window.location.origin);
+  hostedTarget.search = window.location.search;
+  hostedTarget.hash = window.location.hash;
+  window.location.replace(hostedTarget.toString());
+} else {
+  wireEvents();
+  boot();
+}

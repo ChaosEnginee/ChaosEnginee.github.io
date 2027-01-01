@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#0b0618" />
+  <title>SparkCord Live</title>
+  <meta http-equiv="refresh" content="0; url=./standalone.html" />
+  <script>
+    (function () {
+      try {
+        var target = new URL('./standalone.html', window.location.href);
+        target.search = window.location.search;
+        target.hash = window.location.hash;
+        window.location.replace(target.toString());
+      } catch (err) {
+        window.location.replace('./standalone.html');
+      }
+    })();
+  </script>
+</head>
+<body style="margin:0;background:#0b0618;color:#f6ecff;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh">
+  <p>Opening SparkCord Live… <a href="./standalone.html" style="color:#ff9ec8">Continue</a></p>
+</body>
+</html>
