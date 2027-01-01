@@ -8,6 +8,11 @@ const state = {
   token: null,
   ws: null,
   wsRetry: 0,
+  transport: null,
+  pollTimer: null,
+  pollSince: -1,
+  pollErrors: 0,
+  viewersSig: '',
   owner: false,
   user: null,
   viewers: [],
@@ -238,7 +243,11 @@ function applyIdentity(data) {
 }
 
 function renderViewers(viewers) {
-  state.viewers = Array.isArray(viewers) ? viewers : [];
+  const list = Array.isArray(viewers) ? viewers : [];
+  const sig = JSON.stringify(list);
+  if (sig === state.viewersSig) return;
+  state.viewersSig = sig;
+  state.viewers = list;
   els.viewerCount.textContent = String(state.viewers.length);
   els.viewers.replaceChildren();
   for (const v of state.viewers) {
@@ -343,12 +352,59 @@ function stopPing() {
   pingTimer = null;
 }
 
-function sendCommand() {
+function startPolling() {
+  if (state.pollTimer) clearTimeout(state.pollTimer);
+  state.pollTimer = null;
+  state.pollSince = -1;
+  state.pollErrors = 0;
+
+  const tick = async () => {
+    if (!state.token) return;
+    let delay = 800;
+    try {
+      const since = state.pollSince;
+      const url = `/api/poll?token=${encodeURIComponent(state.token)}${since >= 0 ? `&since=${since}` : ''}`;
+      const { resp, data } = await fetchJson(url, { method: 'GET' }, 7000);
+      if (!resp.ok || !data || !data.ok) {
+        const err = new Error((data && data.error) || `HTTP ${resp.status}`);
+        err.status = resp.status;
+        throw err;
+      }
+      state.pollErrors = 0;
+      setConn('ok', 'LIVE');
+      if (typeof data.seq === 'number') state.pollSince = data.seq;
+      if (data.type === 'init') {
+        applyIdentity(data);
+        clearLines();
+        for (const line of data.lines || []) addLine(line, { scroll: false });
+        renderViewers(data.viewers || []);
+        scrollTerminal(true);
+      } else {
+        if (data.cleared) clearLines();
+        for (const line of data.lines || []) addLine(line);
+        renderViewers(data.viewers || []);
+      }
+    } catch (err) {
+      state.pollErrors += 1;
+      setConn('warn', err && err.status === 401 ? 'SESSION EXPIRED' : 'RECONNECTING');
+      delay = Math.min(5000, 800 * Math.pow(1.5, state.pollErrors));
+    } finally {
+      if (state.token) state.pollTimer = setTimeout(tick, delay);
+    }
+  };
+  tick();
+}
+
+function stopPolling() {
+  if (state.pollTimer) clearTimeout(state.pollTimer);
+  state.pollTimer = null;
+}
+
+async function sendCommand() {
   if (!state.owner) return;
   const cmd = els.input.value.trim();
   if (!cmd) return;
-  if (state.ws && state.ws.readyState === WebSocket.OPEN) {
-    state.ws.send(JSON.stringify({ type: 'exec', cmd }));
+  const pushHistory = () => {
     if (!state.history.length || state.history[state.history.length - 1] !== cmd) {
       state.history.push(cmd);
     }
@@ -356,6 +412,27 @@ function sendCommand() {
     state.histIdx = -1;
     state.draft = '';
     els.input.value = '';
+  };
+  if (state.transport === 'poll') {
+    pushHistory();
+    try {
+      const payload = encodePayload({ type: 'exec', cmd });
+      const { resp, data } = await fetchJson(
+        `/api/send?token=${encodeURIComponent(state.token)}&payload=${payload}`,
+        { method: 'GET' },
+        9000
+      );
+      if (!resp.ok || !data || !data.ok) {
+        addLine({ kind: 'err', text: (data && data.error) || `send failed (HTTP ${resp.status})` });
+      }
+    } catch (err) {
+      addLine({ kind: 'err', text: 'send failed — connection error' });
+    }
+    return;
+  }
+  if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+    state.ws.send(JSON.stringify({ type: 'exec', cmd }));
+    pushHistory();
   } else {
     addLine({ kind: 'err', text: 'not connected — wait for LIVE, then try again' });
   }
@@ -426,7 +503,13 @@ async function boot() {
     els.app.classList.remove('hidden');
     els.footerRight.textContent = `activity backend v${session.version || state.cfg.version || '?'}`;
 
-    connectWs();
+    if (/(^|\.)discordsays\.com$/i.test(location.hostname)) {
+      state.transport = 'poll';
+      startPolling();
+    } else {
+      state.transport = 'ws';
+      connectWs();
+    }
     if (state.owner) setTimeout(() => els.input.focus(), 150);
   } catch (err) {
     console.error('boot failed', err);
