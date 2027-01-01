@@ -777,6 +777,7 @@ async function refreshMe(seq = bootSeq) {
   await loadDeck();
   loadChats({ silent: true });
   startChatPolling();
+  loadArcadeState();
   return true;
 }
 
@@ -1124,6 +1125,13 @@ function buildCardElement(item, isTop) {
   img.setAttribute('draggable', 'false');
   el.appendChild(img);
   if (isTop) {
+    const vibe = item.vibe && typeof item.vibe === 'object' ? item.vibe : null;
+    if (vibe && (vibe.title || vibe.emoji)) {
+      const badge = document.createElement('div');
+      badge.className = 'card-vibe-badge';
+      badge.textContent = `${vibe.emoji || '✨'} ${vibe.title || ''}`.trim();
+      el.appendChild(badge);
+    }
     const songOverlay = buildSongOverlay(item);
     if (songOverlay) el.appendChild(songOverlay);
     const like = document.createElement('div');
@@ -1248,6 +1256,7 @@ async function renderStack() {
     if (actionBar) actionBar.classList.add('hidden');
     setDeckLoading(false);
     updateActionButtons();
+    renderSparkGame();
     return;
   }
 
@@ -2890,6 +2899,12 @@ function buildProfileModalContent(profile, seq, fallbackHandle, options = {}) {
   heroId.appendChild(nameEl);
   heroId.appendChild(makeEl('div', 'profile-handle', `@${handle}`));
   const chips = makeEl('div', 'profile-chips');
+  const vibe = profile.vibe && typeof profile.vibe === 'object' ? profile.vibe : null;
+  if (vibe && (vibe.title || vibe.emoji)) {
+    chips.appendChild(
+      makeEl('span', 'profile-chip vibe', `${vibe.emoji || '✨'} ${vibe.title || ''}`.trim())
+    );
+  }
   if (profile.is_ai) chips.appendChild(makeEl('span', 'profile-chip ai', '🤖 AI companion'));
   if (profileText(profile.pronouns)) chips.appendChild(makeEl('span', 'profile-chip', profileText(profile.pronouns)));
   if (profileText(profile.gender)) chips.appendChild(makeEl('span', 'profile-chip', profileText(profile.gender)));
@@ -4915,256 +4930,871 @@ function wireLiveEvents() {
   updateLiveControls();
 }
 
-const SPARK_LOUNGE_KEY = 'sparkcord_spark_lounge_v1';
-const SPARK_LOUNGE_QUESTIONS = [
-  {
-    q: 'Ideal Friday night?',
-    hint: 'No wrong answers — pick what sounds like you.',
-    a: { emoji: '🛋️', label: 'Cozy night in' },
-    b: { emoji: '🪩', label: 'Out with friends' },
-  },
-  {
-    q: 'First date vibe?',
-    hint: 'What would actually win you over?',
-    a: { emoji: '☕', label: 'Coffee & deep talk' },
-    b: { emoji: '🎨', label: 'Adventure / surprise plan' },
-  },
-  {
-    q: 'Your texting style?',
-    hint: 'Be honest…',
-    a: { emoji: '🐢', label: 'Slow & thoughtful' },
-    b: { emoji: '📱', label: 'Instant banter' },
-  },
-  {
-    q: 'Your perfect playlist?',
-    hint: 'Aux cord is yours.',
-    a: { emoji: '🎧', label: 'Soft & dreamy' },
-    b: { emoji: '🔥', label: 'Loud & high energy' },
-  },
-  {
-    q: 'Go-to date snack?',
-    hint: 'The important stuff.',
-    a: { emoji: '🍿', label: 'Movie marathon' },
-    b: { emoji: '🍜', label: 'Late-night food run' },
-  },
-  {
-    q: 'What hooks you first?',
-    hint: 'Last one — make it count.',
-    a: { emoji: '💬', label: 'A kind message' },
-    b: { emoji: '😂', label: 'A great comeback' },
-  },
-];
-const SPARK_LOUNGE_RESULTS = [
-  {
-    max: 1,
-    emoji: '🕯️',
-    title: 'Cozy Romantic',
-    desc: 'You’re all about soft lighting, deep talks, and someone who actually texts back. Your spark is a slow burn that feels like home.',
-  },
-  {
-    max: 3,
-    emoji: '🌅',
-    title: 'Golden Hour Sweetheart',
-    desc: 'Warm, easygoing, and a little adventurous — you make ordinary plans feel like a plot twist. You’re equal parts comfort and butterflies.',
-  },
-  {
-    max: 5,
-    emoji: '🌃',
-    title: 'Neon Night Owl',
-    desc: 'High energy, playful banter, and spontaneous plans. You need someone who can keep up with your chaos and still make you laugh at 2am.',
-  },
-  {
-    max: 6,
-    emoji: '🪩',
-    title: 'Main Character Energy',
-    desc: 'You’re the plan, the playlist, and the punchline. You want a co-star who matches your pace — and can steal the spotlight sometimes.',
-  },
-];
-const loungeState = {
-  step: 0,
-  answers: [],
-  result: null,
-  locked: false,
-  timer: null,
+const ARCADE_LEGACY_KEY = 'sparkcord_spark_lounge_v1';
+const arcadeState = {
+  loaded: false,
+  loading: false,
+  error: '',
+  date: '',
+  questions: [],
+  total: 0,
+  stats: null,
+  open: false,
+  tab: 'daily',
+  inlineStep: 0,
+  inlineAnswers: [],
+  inlineResult: null,
+  inlineLocked: false,
+  inlineTimer: null,
+  inlineSubmitting: false,
+  inlineError: '',
+  inlineReplay: false,
+  modalStep: 0,
+  modalAnswers: [],
+  modalResult: null,
+  modalLocked: false,
+  modalTimer: null,
+  modalSubmitting: false,
+  modalError: '',
+  modalReplay: false,
+  guess: null,
+  guessLoading: false,
+  guessSelected: '',
+  guessSubmitting: false,
+  guessResult: null,
+  guessError: '',
+  prompt: null,
+  promptLoading: false,
+  promptError: '',
 };
 
-function sparkLoungeDateKey(date = new Date()) {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, '0');
-  const d = String(date.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-}
-
-function loadSparkLoungeStats() {
+function readArcadeLegacy() {
   try {
-    const raw = window.localStorage.getItem(SPARK_LOUNGE_KEY);
+    const raw = window.localStorage.getItem(ARCADE_LEGACY_KEY);
     const parsed = raw ? JSON.parse(raw) : {};
     const streak = Number(parsed.streak);
     const plays = Number(parsed.plays);
-    return {
-      lastPlayed: typeof parsed.lastPlayed === 'string' ? parsed.lastPlayed : '',
+    const lastPlayed = typeof parsed.lastPlayed === 'string' ? parsed.lastPlayed.slice(0, 10) : '';
+    const clean = {
+      lastPlayed,
       streak: Number.isFinite(streak) && streak > 0 ? Math.floor(streak) : 0,
       plays: Number.isFinite(plays) && plays > 0 ? Math.floor(plays) : 0,
     };
+    if (!clean.streak && !clean.plays) return null;
+    return clean;
   } catch (err) {
-    return { lastPlayed: '', streak: 0, plays: 0 };
+    return null;
   }
 }
 
-function saveSparkLoungeStats(stats) {
+function clearArcadeLegacy() {
   try {
-    window.localStorage.setItem(SPARK_LOUNGE_KEY, JSON.stringify(stats));
+    window.localStorage.removeItem(ARCADE_LEGACY_KEY);
   } catch (err) {
-    /* storage unavailable — game still works for this session */
+    /* storage unavailable */
   }
 }
 
-function recordSparkLoungePlay() {
-  const stats = loadSparkLoungeStats();
-  const today = sparkLoungeDateKey();
-  if (stats.lastPlayed !== today) {
-    const yesterday = new Date();
-    yesterday.setDate(yesterday.getDate() - 1);
-    stats.streak = stats.lastPlayed === sparkLoungeDateKey(yesterday) ? stats.streak + 1 : 1;
-    stats.lastPlayed = today;
-  }
-  stats.plays += 1;
-  saveSparkLoungeStats(stats);
-  return stats;
+function arcadeVibeMeta(stats) {
+  const s = stats || {};
+  const streak = Number(s.streak) || 0;
+  const plays = Number(s.plays) || 0;
+  if (streak > 0) return `🔥 ${streak}-day streak · played ${plays} time${plays === 1 ? '' : 's'}`;
+  return `✨ Played ${plays} time${plays === 1 ? '' : 's'}`;
 }
 
-function renderSparkLoungeStreak() {
-  const pill = $('spark-streak');
-  if (!pill) return;
-  const stats = loadSparkLoungeStats();
-  if (stats.streak > 0) {
-    pill.textContent = `🔥 ${stats.streak}-day streak`;
-    pill.classList.remove('hidden');
-  } else {
-    pill.classList.add('hidden');
+function resetArcadeDailyIfNeeded(dateKey) {
+  if (arcadeState.date && arcadeState.date !== dateKey) {
+    arcadeState.inlineStep = 0;
+    arcadeState.inlineAnswers = [];
+    arcadeState.inlineResult = null;
+    arcadeState.inlineReplay = false;
+    arcadeState.inlineError = '';
+    arcadeState.inlineLocked = false;
+    arcadeState.modalStep = 0;
+    arcadeState.modalAnswers = [];
+    arcadeState.modalResult = null;
+    arcadeState.modalReplay = false;
+    arcadeState.modalError = '';
+    arcadeState.modalLocked = false;
   }
+  arcadeState.date = dateKey;
 }
 
-function renderSparkLounge() {
-  renderSparkLoungeStreak();
-  const body = $('spark-game-body');
-  if (!body) return;
-  body.innerHTML = '';
-
-  if (loungeState.result) {
-    const result = loungeState.result;
-    const wrap = makeEl('div', 'spark-result');
-    wrap.appendChild(makeEl('div', 'spark-result-emoji', result.emoji));
-    wrap.appendChild(makeEl('h3', 'spark-result-title', result.title));
-    wrap.appendChild(makeEl('p', 'spark-result-desc', result.desc));
-    const streakLine = result.stats && result.stats.streak > 1
-      ? `🔥 ${result.stats.streak}-day streak · played ${result.stats.plays} time${result.stats.plays === 1 ? '' : 's'}`
-      : `✨ Your vibe is saved for today · played ${result.stats ? result.stats.plays : 1} time${result.stats && result.stats.plays === 1 ? '' : 's'}`;
-    wrap.appendChild(makeEl('div', 'spark-result-meta', streakLine));
-
-    const actions = makeEl('div', 'spark-result-actions');
-    const again = makeEl('button', 'btn btn-ghost', '🔁 Play again');
-    again.type = 'button';
-    again.dataset.sparkAction = 'again';
-    const live = makeEl('button', 'btn btn-primary', '📹 Try Live');
-    live.type = 'button';
-    live.dataset.sparkAction = 'live';
-    actions.append(again, live);
-    wrap.appendChild(actions);
-    body.appendChild(wrap);
+async function loadArcadeState({ force = false } = {}) {
+  if (arcadeState.loading) return;
+  if (arcadeState.loaded && !force) {
+    renderArcadeSurfaces();
     return;
   }
+  arcadeState.loading = true;
+  arcadeState.error = '';
+  renderArcadeSurfaces();
+  try {
+    const data = await apiJson('/api/arcade/state');
+    const game = data.game || {};
+    const questions = Array.isArray(game.questions) ? game.questions : [];
+    if (!questions.length) throw new Error('Daily Spark is not ready yet — try again in a moment.');
+    resetArcadeDailyIfNeeded(String(game.date || ''));
+    arcadeState.questions = questions;
+    arcadeState.total = Number(game.total) || questions.length;
+    arcadeState.stats = data.stats || null;
+    arcadeState.loaded = true;
+  } catch (err) {
+    arcadeState.error = err.message || 'Could not load Spark Arcade right now.';
+  } finally {
+    arcadeState.loading = false;
+    renderArcadeSurfaces();
+  }
+}
 
-  const total = SPARK_LOUNGE_QUESTIONS.length;
-  const step = Math.min(Math.max(loungeState.step, 0), total - 1);
-  const question = SPARK_LOUNGE_QUESTIONS[step];
+async function submitArcadeDaily(answers, source) {
+  const isInline = source === 'inline';
+  if (isInline ? arcadeState.inlineSubmitting : arcadeState.modalSubmitting) return;
+  const total = arcadeState.total || arcadeState.questions.length;
+  if (!Array.isArray(answers) || answers.length !== total) return;
+  if (isInline) {
+    arcadeState.inlineSubmitting = true;
+    arcadeState.inlineError = '';
+  } else {
+    arcadeState.modalSubmitting = true;
+    arcadeState.modalError = '';
+  }
+  renderArcadeSurfaces();
+  let failure = '';
+  try {
+    const body = { answers };
+    const legacy = readArcadeLegacy();
+    if (legacy) body.legacy = legacy;
+    const data = await apiJson('/api/arcade/daily', { method: 'POST', json: body });
+    arcadeState.stats = data.stats || arcadeState.stats;
+    const result = data.result || null;
+    if (isInline) {
+      arcadeState.inlineResult = result;
+      arcadeState.inlineReplay = false;
+      arcadeState.inlineStep = 0;
+      arcadeState.inlineAnswers = [];
+      arcadeState.modalResult = null;
+      arcadeState.modalReplay = false;
+    } else {
+      arcadeState.modalResult = result;
+      arcadeState.modalReplay = false;
+      arcadeState.modalStep = 0;
+      arcadeState.modalAnswers = [];
+      arcadeState.inlineResult = null;
+      arcadeState.inlineReplay = false;
+    }
+    clearArcadeLegacy();
+  } catch (err) {
+    failure = err.message || 'Could not save your Spark — try again.';
+  }
+  if (failure) {
+    if (isInline) arcadeState.inlineError = failure;
+    else arcadeState.modalError = failure;
+  }
+  if (isInline) {
+    arcadeState.inlineSubmitting = false;
+    arcadeState.inlineLocked = false;
+  } else {
+    arcadeState.modalSubmitting = false;
+    arcadeState.modalLocked = false;
+  }
+  renderArcadeSurfaces();
+}
+
+function renderArcadeInlineLoading(body, text) {
+  const row = makeEl('div', 'arcade-inline-loading');
+  const spinner = makeEl('div', 'spinner small');
+  row.append(spinner, makeEl('span', '', text));
+  body.appendChild(row);
+}
+
+function renderDailyQuestion(body, source) {
+  const isInline = source === 'inline';
+  const total = arcadeState.total || arcadeState.questions.length;
+  const rawStep = isInline ? arcadeState.inlineStep : arcadeState.modalStep;
+  const step = Math.min(Math.max(rawStep, 0), Math.max(total - 1, 0));
+  const question = arcadeState.questions[step];
+  if (!question) {
+    body.appendChild(makeEl('p', 'spark-game-hint', 'Daily Spark is not ready yet.'));
+    return;
+  }
+  const locked = isInline
+    ? (arcadeState.inlineLocked || arcadeState.inlineSubmitting)
+    : (arcadeState.modalLocked || arcadeState.modalSubmitting);
+  const error = isInline ? arcadeState.inlineError : arcadeState.modalError;
+  const answers = isInline ? arcadeState.inlineAnswers : arcadeState.modalAnswers;
 
   const progress = makeEl('div', 'spark-game-progress');
-  progress.appendChild(makeEl('span', '', `Question ${step + 1} of ${total}`));
+  progress.appendChild(makeEl('span', '', `Question ${Math.min(step + 1, total)} of ${total}`));
   const bar = makeEl('div', 'spark-game-progress-bar');
   const fill = makeEl('div', 'spark-game-progress-fill');
   fill.style.width = `${Math.round((step / total) * 100)}%`;
   bar.appendChild(fill);
   progress.appendChild(bar);
-
   body.appendChild(progress);
-  body.appendChild(makeEl('p', 'spark-game-question', question.q));
-  body.appendChild(makeEl('p', 'spark-game-hint', question.hint));
+  body.appendChild(makeEl('p', 'spark-game-question', question.q || ''));
+  if (question.hint) body.appendChild(makeEl('p', 'spark-game-hint', question.hint));
 
   const choices = makeEl('div', 'spark-game-choices');
   [
-    { value: '0', choice: question.a },
-    { value: '1', choice: question.b },
+    { value: '0', choice: question.a || {} },
+    { value: '1', choice: question.b || {} },
   ].forEach(({ value, choice }) => {
     const btn = makeEl('button', 'spark-choice');
     btn.type = 'button';
     btn.dataset.sparkChoice = value;
-    btn.disabled = loungeState.locked;
-    btn.appendChild(makeEl('span', 'spark-choice-emoji', choice.emoji));
-    btn.appendChild(makeEl('span', '', choice.label));
+    btn.dataset.sparkSource = source;
+    btn.disabled = locked;
+    if (answers[step] === Number(value) && locked) btn.classList.add('is-picked');
+    btn.appendChild(makeEl('span', 'spark-choice-emoji', choice.emoji || '✨'));
+    btn.appendChild(makeEl('span', '', choice.label || ''));
     choices.appendChild(btn);
   });
   body.appendChild(choices);
+
+  if (isInline && arcadeState.inlineSubmitting) renderArcadeInlineLoading(body, 'Saving your Spark…');
+  if (!isInline && arcadeState.modalSubmitting) renderArcadeInlineLoading(body, 'Saving your Spark…');
+  if (error) {
+    body.appendChild(makeEl('div', 'inline-error', error));
+    if (answers.length === total) {
+      const retry = makeEl('button', 'btn btn-ghost arcade-inline-btn', '🔄 Try saving again');
+      retry.type = 'button';
+      retry.dataset.arcadeAction = isInline ? 'inline-submit-retry' : 'modal-submit-retry';
+      retry.disabled = locked;
+      body.appendChild(retry);
+    }
+  }
 }
 
-function finishSparkLounge() {
-  const score = loungeState.answers.reduce((sum, value) => sum + (value === 1 ? 1 : 0), 0);
-  const result = SPARK_LOUNGE_RESULTS.find((entry) => score <= entry.max) || SPARK_LOUNGE_RESULTS[SPARK_LOUNGE_RESULTS.length - 1];
-  const stats = recordSparkLoungePlay();
-  loungeState.result = { ...result, score, stats };
-  renderSparkLounge();
-}
-
-function wireSparkLounge() {
+function renderSparkGame() {
+  const pill = $('spark-streak');
   const body = $('spark-game-body');
   if (!body) return;
-  body.addEventListener('click', (e) => {
-    const actionEl = e.target.closest('[data-spark-action]');
-    if (actionEl) {
-      const action = actionEl.dataset.sparkAction;
-      if (action === 'again') {
-        if (loungeState.timer) clearTimeout(loungeState.timer);
-        loungeState.step = 0;
-        loungeState.answers = [];
-        loungeState.result = null;
-        loungeState.locked = false;
-        renderSparkLounge();
-      } else if (action === 'live') {
-        openLiveScreen();
-      }
+  const stats = arcadeState.stats || {};
+  const streak = Number(stats.streak) || 0;
+  if (pill) {
+    if (streak > 0) {
+      pill.textContent = `🔥 ${streak}-day streak`;
+      pill.classList.remove('hidden');
+    } else {
+      pill.classList.add('hidden');
+    }
+  }
+  body.innerHTML = '';
+
+  if (!arcadeState.loaded) {
+    if (arcadeState.loading) {
+      renderArcadeInlineLoading(body, 'Loading Daily Spark…');
+    } else if (arcadeState.error) {
+      body.appendChild(makeEl('p', 'spark-game-hint', arcadeState.error));
+      const retry = makeEl('button', 'btn btn-ghost arcade-inline-btn', '🔄 Try again');
+      retry.type = 'button';
+      retry.dataset.arcadeAction = 'retry';
+      body.appendChild(retry);
+    } else {
+      const open = makeEl('button', 'btn btn-ghost arcade-inline-btn', '🕹️ Open Spark Arcade');
+      open.type = 'button';
+      open.dataset.arcadeAction = 'open-arcade';
+      body.appendChild(open);
+    }
+    return;
+  }
+
+  const todayResult = stats.played_today ? stats.today_result : null;
+  const result = arcadeState.inlineResult || (!arcadeState.inlineReplay ? todayResult : null);
+  if (result) {
+    const wrap = makeEl('div', 'spark-result');
+    wrap.appendChild(makeEl('div', 'spark-result-emoji', result.emoji || '✨'));
+    wrap.appendChild(makeEl('h3', 'spark-result-title', result.title || 'Your Spark vibe'));
+    if (result.desc) wrap.appendChild(makeEl('p', 'spark-result-desc', result.desc));
+    const scoreLine = result.score != null ? ` · ${result.score}/${result.total || arcadeState.total}` : '';
+    wrap.appendChild(makeEl('div', 'spark-result-meta', `${arcadeVibeMeta(stats)}${scoreLine}`));
+    const actions = makeEl('div', 'spark-result-actions');
+    const again = makeEl('button', 'btn btn-ghost', '🔁 Play again');
+    again.type = 'button';
+    again.dataset.arcadeAction = 'inline-again';
+    again.disabled = arcadeState.inlineSubmitting;
+    const guess = makeEl('button', 'btn btn-ghost', '🕵️ Guess profile');
+    guess.type = 'button';
+    guess.dataset.arcadeAction = 'open-guess';
+    const prompt = makeEl('button', 'btn btn-ghost', '💬 Spark prompt');
+    prompt.type = 'button';
+    prompt.dataset.arcadeAction = 'open-prompt';
+    actions.append(again, guess, prompt);
+    wrap.appendChild(actions);
+    body.appendChild(wrap);
+    return;
+  }
+
+  renderDailyQuestion(body, 'inline');
+}
+
+function renderArcadeLauncherVibe() {
+  const el = $('arcade-launcher-vibe');
+  if (!el) return;
+  const vibe = arcadeState.stats && arcadeState.stats.vibe;
+  if (vibe && (vibe.emoji || vibe.title)) {
+    el.textContent = `${vibe.emoji || '✨'} ${vibe.title || ''}`.trim();
+    el.classList.remove('hidden');
+  } else {
+    el.classList.add('hidden');
+  }
+}
+
+function renderArcadeStats() {
+  const wrap = $('arcade-stats');
+  if (!wrap) return;
+  wrap.innerHTML = '';
+  const stats = arcadeState.stats;
+  if (!stats) {
+    wrap.appendChild(makeEl('span', 'arcade-stat-chip muted', arcadeState.loading ? 'Loading stats…' : 'Play to build your streak'));
+    return;
+  }
+  const streak = Number(stats.streak) || 0;
+  const plays = Number(stats.plays) || 0;
+  const best = Number(stats.best_score) || 0;
+  const guessCorrect = Number(stats.guess_correct) || 0;
+  const guessTotal = Number(stats.guess_total) || 0;
+  wrap.appendChild(makeEl('span', 'arcade-stat-chip', `🔥 ${streak}-day streak`));
+  wrap.appendChild(makeEl('span', 'arcade-stat-chip', `🎯 ${plays} play${plays === 1 ? '' : 's'}`));
+  if (guessTotal > 0) {
+    wrap.appendChild(makeEl('span', 'arcade-stat-chip', `🕵️ ${guessCorrect}/${guessTotal} guessed`));
+  } else if (best > 0) {
+    wrap.appendChild(makeEl('span', 'arcade-stat-chip', `🏆 Best ${best}/${arcadeState.total || 6}`));
+  }
+  if (stats.vibe && (stats.vibe.emoji || stats.vibe.title)) {
+    wrap.appendChild(
+      makeEl('span', 'arcade-stat-chip vibe', `${stats.vibe.emoji || '✨'} ${stats.vibe.title || 'Your vibe'}`.trim())
+    );
+  }
+}
+
+function renderArcadeDailyTab(body) {
+  if (!arcadeState.loaded) {
+    if (arcadeState.loading) {
+      renderArcadeInlineLoading(body, 'Loading today’s Daily Spark…');
       return;
     }
+    if (arcadeState.error) {
+      body.appendChild(makeEl('div', 'inline-error', arcadeState.error));
+      const retry = makeEl('button', 'btn btn-primary arcade-inline-btn', '🔄 Try again');
+      retry.type = 'button';
+      retry.dataset.arcadeAction = 'retry';
+      body.appendChild(retry);
+      return;
+    }
+    const load = makeEl('button', 'btn btn-primary arcade-inline-btn', '✨ Load Daily Spark');
+    load.type = 'button';
+    load.dataset.arcadeAction = 'retry';
+    body.appendChild(load);
+    return;
+  }
 
-    const choiceBtn = e.target.closest('[data-spark-choice]');
-    if (!choiceBtn || loungeState.locked || loungeState.result) return;
-    const value = choiceBtn.dataset.sparkChoice === '1' ? 1 : 0;
-    const stepAtClick = loungeState.step;
-    loungeState.locked = true;
-    loungeState.answers[stepAtClick] = value;
-    body.querySelectorAll('.spark-choice').forEach((btn) => {
-      btn.disabled = true;
-      if (btn === choiceBtn) btn.classList.add('is-picked');
+  const stats = arcadeState.stats || {};
+  const todayResult = stats.played_today ? stats.today_result : null;
+  const result = arcadeState.modalResult || (!arcadeState.modalReplay ? todayResult : null);
+  if (result) {
+    const wrap = makeEl('div', 'spark-result arcade-result');
+    wrap.appendChild(makeEl('div', 'spark-result-emoji', result.emoji || '✨'));
+    wrap.appendChild(makeEl('h3', 'spark-result-title', result.title || 'Your Daily Spark'));
+    if (result.desc) wrap.appendChild(makeEl('p', 'spark-result-desc', result.desc));
+    const scoreLine = result.score != null ? ` · ${result.score}/${result.total || arcadeState.total}` : '';
+    wrap.appendChild(makeEl('div', 'spark-result-meta', `${arcadeVibeMeta(stats)}${scoreLine}`));
+    const actions = makeEl('div', 'spark-result-actions');
+    const again = makeEl('button', 'btn btn-ghost', '🔁 Play again');
+    again.type = 'button';
+    again.dataset.arcadeAction = 'modal-again';
+    again.disabled = arcadeState.modalSubmitting;
+    const guess = makeEl('button', 'btn btn-ghost', '🕵️ Guess profile');
+    guess.type = 'button';
+    guess.dataset.arcadeAction = 'tab-guess';
+    const prompt = makeEl('button', 'btn btn-ghost', '💬 Spark prompt');
+    prompt.type = 'button';
+    prompt.dataset.arcadeAction = 'tab-prompt';
+    actions.append(again, guess, prompt);
+    wrap.appendChild(actions);
+    wrap.appendChild(makeEl('p', 'fine-print', 'Streaks count once per day. Replays update your best score and vibe.'));
+    body.appendChild(wrap);
+    return;
+  }
+
+  const flow = makeEl('div', 'arcade-daily-flow');
+  renderDailyQuestion(flow, 'modal');
+  body.appendChild(flow);
+}
+
+function ensureArcadeGuess(force = false) {
+  if (arcadeState.guessLoading) return;
+  if (!force && arcadeState.guess) {
+    renderArcadeModal();
+    return;
+  }
+  if (!force && arcadeState.guessResult) {
+    renderArcadeModal();
+    return;
+  }
+  if (!force && arcadeState.guessError) {
+    renderArcadeModal();
+    return;
+  }
+  arcadeState.guessLoading = true;
+  arcadeState.guessError = '';
+  arcadeState.guessSelected = '';
+  if (force) {
+    arcadeState.guess = null;
+    arcadeState.guessResult = null;
+  }
+  renderArcadeModal();
+  apiJson('/api/arcade/guess')
+    .then((data) => {
+      arcadeState.guess = {
+        puzzle_id: data.puzzle_id,
+        clues: Array.isArray(data.clues) ? data.clues : [],
+        options: Array.isArray(data.options) ? data.options : [],
+      };
+      arcadeState.guessResult = null;
+      arcadeState.guessError = '';
+      arcadeState.guessSelected = '';
+    })
+    .catch((err) => {
+      arcadeState.guess = null;
+      arcadeState.guessResult = null;
+      arcadeState.guessError = err.message || 'Could not load a profile puzzle right now.';
+    })
+    .finally(() => {
+      arcadeState.guessLoading = false;
+      if (arcadeState.open && arcadeState.tab === 'guess') renderArcadeModal();
     });
-    loungeState.timer = setTimeout(() => {
-      loungeState.timer = null;
-      if (loungeState.step !== stepAtClick) return;
-      loungeState.locked = false;
-      if (stepAtClick + 1 < SPARK_LOUNGE_QUESTIONS.length) {
-        loungeState.step = stepAtClick + 1;
-        renderSparkLounge();
-      } else {
-        finishSparkLounge();
-      }
-    }, 230);
+}
+
+async function submitArcadeGuess(handle) {
+  if (!handle || !arcadeState.guess || arcadeState.guessSubmitting || arcadeState.guessResult) return;
+  arcadeState.guessSelected = handle;
+  arcadeState.guessSubmitting = true;
+  arcadeState.guessError = '';
+  renderArcadeModal();
+  let moved = false;
+  try {
+    const data = await apiJson('/api/arcade/guess-answer', {
+      method: 'POST',
+      json: { puzzle_id: arcadeState.guess.puzzle_id, choice: handle },
+    });
+    arcadeState.guessResult = {
+      correct: Boolean(data.correct),
+      answer: data.answer || {},
+      choice: handle,
+    };
+    arcadeState.stats = data.stats || arcadeState.stats;
+    arcadeState.guess = null;
+    moved = true;
+  } catch (err) {
+    if (err.code === 'puzzle_expired' || err.status === 404) {
+      arcadeState.guess = null;
+      arcadeState.guessError = err.message || 'That puzzle expired — grab a fresh clue.';
+      moved = true;
+    } else {
+      arcadeState.guessError = err.message || 'Could not check that answer — try again.';
+    }
+  } finally {
+    arcadeState.guessSubmitting = false;
+    if (moved) arcadeState.guessSelected = '';
+    renderArcadeSurfaces();
+  }
+}
+
+function renderArcadeGuessTab(body) {
+  body.appendChild(
+    makeEl(
+      'p',
+      'arcade-tab-intro',
+      'Read the anonymous clues, then pick which SparkCord handle matches. No Discord identities are shown.'
+    )
+  );
+  if (arcadeState.guessResult) {
+    const res = arcadeState.guessResult;
+    const wrap = makeEl('div', `arcade-guess-result ${res.correct ? 'is-correct' : 'is-wrong'}`);
+    wrap.appendChild(makeEl('div', 'arcade-guess-emoji', res.correct ? '🎉' : '🫤'));
+    wrap.appendChild(makeEl('h3', 'arcade-guess-title', res.correct ? 'Correct!' : 'Not quite'));
+    const ans = res.answer || {};
+    const who = `@${ans.handle || ''}${ans.display_name ? ` (${ans.display_name})` : ''}`;
+    wrap.appendChild(
+      makeEl(
+        'p',
+        'arcade-guess-desc',
+        res.correct ? `You spotted ${who}.` : `The answer was ${who}.`
+      )
+    );
+    const stats = arcadeState.stats || {};
+    if (Number(stats.guess_total) > 0) {
+      wrap.appendChild(
+        makeEl('div', 'spark-result-meta', `🕵️ ${Number(stats.guess_correct) || 0}/${Number(stats.guess_total) || 0} correct`)
+      );
+    }
+    const actions = makeEl('div', 'spark-result-actions');
+    const next = makeEl('button', 'btn btn-primary', '🆕 New puzzle');
+    next.type = 'button';
+    next.dataset.arcadeAction = 'guess-new';
+    actions.appendChild(next);
+    wrap.appendChild(actions);
+    body.appendChild(wrap);
+    return;
+  }
+  if (arcadeState.guessLoading) {
+    renderArcadeInlineLoading(body, 'Picking an anonymous profile…');
+    return;
+  }
+  if (arcadeState.guessError && !arcadeState.guess) {
+    body.appendChild(makeEl('div', 'inline-error', arcadeState.guessError));
+    const retry = makeEl('button', 'btn btn-primary arcade-inline-btn', '🔄 Try again');
+    retry.type = 'button';
+    retry.dataset.arcadeAction = 'guess-new';
+    body.appendChild(retry);
+    return;
+  }
+  if (!arcadeState.guess) {
+    const start = makeEl('button', 'btn btn-primary arcade-inline-btn', '🕵️ Start guessing');
+    start.type = 'button';
+    start.dataset.arcadeAction = 'guess-new';
+    body.appendChild(start);
+    return;
+  }
+
+  const clues = makeEl('div', 'arcade-clues');
+  (arcadeState.guess.clues || []).forEach((clue) => {
+    const card = makeEl('div', 'arcade-clue');
+    card.appendChild(makeEl('div', 'arcade-clue-label', clue.label || 'Clue'));
+    card.appendChild(makeEl('div', 'arcade-clue-value', clue.value || ''));
+    clues.appendChild(card);
   });
-  renderSparkLounge();
+  body.appendChild(clues);
+  if (arcadeState.guessError) body.appendChild(makeEl('div', 'inline-error', arcadeState.guessError));
+
+  const options = makeEl('div', 'arcade-guess-options');
+  (arcadeState.guess.options || []).forEach((opt) => {
+    const btn = makeEl('button', 'arcade-guess-option');
+    btn.type = 'button';
+    btn.dataset.arcadeGuess = opt.handle || '';
+    btn.disabled = arcadeState.guessSubmitting;
+    if (arcadeState.guessSelected === opt.handle) btn.classList.add('is-picked');
+    btn.appendChild(makeEl('span', 'arcade-guess-handle', `@${opt.handle || ''}`));
+    if (opt.display_name) btn.appendChild(makeEl('span', 'arcade-guess-name', opt.display_name));
+    options.appendChild(btn);
+  });
+  body.appendChild(options);
+  if (arcadeState.guessSubmitting) renderArcadeInlineLoading(body, 'Checking your guess…');
+}
+
+function ensureArcadePrompt(force = false) {
+  if (arcadeState.promptLoading) return;
+  if (!force && arcadeState.prompt) {
+    renderArcadeModal();
+    return;
+  }
+  if (!force && arcadeState.promptError) {
+    renderArcadeModal();
+    return;
+  }
+  arcadeState.promptLoading = true;
+  arcadeState.promptError = '';
+  if (force) arcadeState.prompt = null;
+  renderArcadeModal();
+  apiJson('/api/arcade/prompt')
+    .then((data) => {
+      if (!data.prompt || !data.prompt.text) throw new Error('No prompt available right now.');
+      arcadeState.prompt = data.prompt;
+    })
+    .catch((err) => {
+      arcadeState.prompt = null;
+      arcadeState.promptError = err.message || 'Could not load a prompt right now.';
+    })
+    .finally(() => {
+      arcadeState.promptLoading = false;
+      if (arcadeState.open && arcadeState.tab === 'prompt') renderArcadeModal();
+    });
+}
+
+function renderArcadePromptTab(body) {
+  body.appendChild(
+    makeEl(
+      'p',
+      'arcade-tab-intro',
+      'Use a Spark Prompt as an icebreaker with your match — or answer it on your profile bio.'
+    )
+  );
+  if (arcadeState.promptLoading) {
+    renderArcadeInlineLoading(body, 'Finding a prompt…');
+    return;
+  }
+  if (arcadeState.promptError && !arcadeState.prompt) {
+    body.appendChild(makeEl('div', 'inline-error', arcadeState.promptError));
+    const retry = makeEl('button', 'btn btn-primary arcade-inline-btn', '🔄 Try again');
+    retry.type = 'button';
+    retry.dataset.arcadeAction = 'prompt-new';
+    body.appendChild(retry);
+    return;
+  }
+  if (!arcadeState.prompt) {
+    const start = makeEl('button', 'btn btn-primary arcade-inline-btn', '💬 Give me a prompt');
+    start.type = 'button';
+    start.dataset.arcadeAction = 'prompt-new';
+    body.appendChild(start);
+    return;
+  }
+  const prompt = arcadeState.prompt;
+  const card = makeEl('div', 'arcade-prompt-card');
+  card.appendChild(makeEl('span', 'arcade-prompt-cat', prompt.category || 'Prompt'));
+  card.appendChild(makeEl('p', 'arcade-prompt-text', prompt.text || ''));
+  const actions = makeEl('div', 'spark-result-actions');
+  const another = makeEl('button', 'btn btn-primary', '🔁 Another prompt');
+  another.type = 'button';
+  another.dataset.arcadeAction = 'prompt-new';
+  const copy = makeEl('button', 'btn btn-ghost', '📋 Copy');
+  copy.type = 'button';
+  copy.dataset.arcadeAction = 'prompt-copy';
+  actions.append(another, copy);
+  card.appendChild(actions);
+  body.appendChild(card);
+  if (arcadeState.promptError) body.appendChild(makeEl('div', 'inline-error', arcadeState.promptError));
+}
+
+function copyArcadePrompt() {
+  const text = arcadeState.prompt && arcadeState.prompt.text;
+  if (!text) return;
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard
+        .writeText(text)
+        .then(() => showToast('📋 Prompt copied.'))
+        .catch(() => showToast('Could not copy — select the prompt text instead.'));
+      return;
+    }
+  } catch (err) {
+    /* fall through */
+  }
+  showToast('Could not copy — select the prompt text instead.');
+}
+
+function renderArcadeModal() {
+  if (!arcadeState.open) return;
+  const modal = $('arcade-modal');
+  const body = $('arcade-body');
+  if (!modal || !body) return;
+  modal.querySelectorAll('[data-arcade-tab]').forEach((btn) => {
+    const active = btn.dataset.arcadeTab === arcadeState.tab;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-selected', active ? 'true' : 'false');
+  });
+  renderArcadeStats();
+  body.innerHTML = '';
+  if (arcadeState.tab === 'daily') renderArcadeDailyTab(body);
+  else if (arcadeState.tab === 'guess') renderArcadeGuessTab(body);
+  else renderArcadePromptTab(body);
+}
+
+function renderArcadeSurfaces() {
+  renderSparkGame();
+  renderArcadeLauncherVibe();
+  if (arcadeState.open) renderArcadeModal();
+}
+
+function openArcade(tab = 'daily') {
+  const modal = $('arcade-modal');
+  if (!modal) return;
+  arcadeState.open = true;
+  arcadeState.tab = tab;
+  modal.classList.remove('hidden');
+  renderArcadeModal();
+  if (!arcadeState.loaded && !arcadeState.loading) loadArcadeState();
+  else renderArcadeModal();
+  if (arcadeState.tab === 'guess') ensureArcadeGuess();
+  if (arcadeState.tab === 'prompt') ensureArcadePrompt();
+}
+
+function closeArcade() {
+  arcadeState.open = false;
+  const modal = $('arcade-modal');
+  if (modal) modal.classList.add('hidden');
+}
+
+function switchArcadeTab(tab) {
+  arcadeState.tab = tab === 'guess' || tab === 'prompt' ? tab : 'daily';
+  renderArcadeModal();
+  if (arcadeState.tab === 'guess') ensureArcadeGuess();
+  if (arcadeState.tab === 'prompt') ensureArcadePrompt();
+}
+
+function handleArcadeChoice(btn) {
+  const source = btn.dataset.sparkSource === 'inline' ? 'inline' : 'modal';
+  const isInline = source === 'inline';
+  const value = btn.dataset.sparkChoice === '1' ? 1 : 0;
+  const locked = isInline
+    ? (arcadeState.inlineLocked || arcadeState.inlineSubmitting || Boolean(arcadeState.inlineResult))
+    : (arcadeState.modalLocked || arcadeState.modalSubmitting || Boolean(arcadeState.modalResult));
+  if (locked) return;
+  const total = arcadeState.total || arcadeState.questions.length;
+  const step = isInline ? arcadeState.inlineStep : arcadeState.modalStep;
+  const answers = isInline ? arcadeState.inlineAnswers : arcadeState.modalAnswers;
+  answers[step] = value;
+  if (isInline) {
+    arcadeState.inlineLocked = true;
+    arcadeState.inlineError = '';
+  } else {
+    arcadeState.modalLocked = true;
+    arcadeState.modalError = '';
+  }
+  renderArcadeSurfaces();
+  const timer = setTimeout(() => {
+    if (isInline) arcadeState.inlineTimer = null;
+    else arcadeState.modalTimer = null;
+    if (!isInline && !arcadeState.open) {
+      arcadeState.modalLocked = false;
+      return;
+    }
+    if (step + 1 < total) {
+      if (isInline) {
+        arcadeState.inlineStep = step + 1;
+        arcadeState.inlineLocked = false;
+      } else {
+        arcadeState.modalStep = step + 1;
+        arcadeState.modalLocked = false;
+      }
+      renderArcadeSurfaces();
+    } else {
+      submitArcadeDaily(answers.slice(0, total), source);
+    }
+  }, 240);
+  if (isInline) arcadeState.inlineTimer = timer;
+  else arcadeState.modalTimer = timer;
+}
+
+function handleArcadeAction(action) {
+  switch (action) {
+    case 'retry':
+      loadArcadeState({ force: true });
+      break;
+    case 'open-arcade':
+      openArcade('daily');
+      break;
+    case 'open-guess':
+      openArcade('guess');
+      break;
+    case 'open-prompt':
+      openArcade('prompt');
+      break;
+    case 'inline-again':
+      if (arcadeState.inlineTimer) {
+        clearTimeout(arcadeState.inlineTimer);
+        arcadeState.inlineTimer = null;
+      }
+      arcadeState.inlineReplay = true;
+      arcadeState.inlineResult = null;
+      arcadeState.inlineStep = 0;
+      arcadeState.inlineAnswers = [];
+      arcadeState.inlineError = '';
+      arcadeState.inlineLocked = false;
+      renderArcadeSurfaces();
+      break;
+    case 'inline-submit-retry':
+      submitArcadeDaily(arcadeState.inlineAnswers.slice(0, arcadeState.total), 'inline');
+      break;
+    case 'modal-again':
+      if (arcadeState.modalTimer) {
+        clearTimeout(arcadeState.modalTimer);
+        arcadeState.modalTimer = null;
+      }
+      arcadeState.modalReplay = true;
+      arcadeState.modalResult = null;
+      arcadeState.modalStep = 0;
+      arcadeState.modalAnswers = [];
+      arcadeState.modalError = '';
+      arcadeState.modalLocked = false;
+      renderArcadeSurfaces();
+      break;
+    case 'modal-submit-retry':
+      submitArcadeDaily(arcadeState.modalAnswers.slice(0, arcadeState.total), 'modal');
+      break;
+    case 'tab-guess':
+      switchArcadeTab('guess');
+      break;
+    case 'tab-prompt':
+      switchArcadeTab('prompt');
+      break;
+    case 'guess-new':
+      ensureArcadeGuess(true);
+      break;
+    case 'prompt-new':
+      ensureArcadePrompt(true);
+      break;
+    case 'prompt-copy':
+      copyArcadePrompt();
+      break;
+    case 'live':
+      openLiveScreen();
+      break;
+    default:
+      break;
+  }
+}
+
+function wireArcade() {
+  const body = $('spark-game-body');
+  if (body) {
+    body.addEventListener('click', (e) => {
+      const actionEl = e.target.closest('[data-arcade-action]');
+      if (actionEl) {
+        handleArcadeAction(actionEl.dataset.arcadeAction);
+        return;
+      }
+      const choice = e.target.closest('[data-spark-choice]');
+      if (choice) handleArcadeChoice(choice);
+    });
+  }
+  const launcher = $('arcade-launcher');
+  if (launcher) {
+    launcher.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-arcade-open]');
+      if (!btn) return;
+      openArcade(btn.dataset.arcadeOpen || 'daily');
+    });
+  }
+  const modal = $('arcade-modal');
+  if (modal) {
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal) {
+        closeArcade();
+        return;
+      }
+      const tabBtn = e.target.closest('[data-arcade-tab]');
+      if (tabBtn) {
+        switchArcadeTab(tabBtn.dataset.arcadeTab || 'daily');
+        return;
+      }
+      const actionEl = e.target.closest('[data-arcade-action]');
+      if (actionEl) {
+        handleArcadeAction(actionEl.dataset.arcadeAction);
+        return;
+      }
+      const guessOpt = e.target.closest('[data-arcade-guess]');
+      if (guessOpt) {
+        submitArcadeGuess(guessOpt.dataset.arcadeGuess || '');
+        return;
+      }
+      const choice = e.target.closest('[data-spark-choice]');
+      if (choice) handleArcadeChoice(choice);
+    });
+  }
+  const closeBtn = $('arcade-close');
+  if (closeBtn) closeBtn.addEventListener('click', closeArcade);
+  renderArcadeSurfaces();
 }
 
 function wireEvents() {
-  wireSparkLounge();
+  wireArcade();
   wireLiveEvents();
   updateChatBadge();
   updateAutoplayButton();
+  $('btn-arcade')?.addEventListener('click', () => openArcade('daily'));
   $('btn-chat').addEventListener('click', () => openChatPanel());
   $('btn-my-profile').addEventListener('click', () => openOwnProfileModal());
   $('empty-chats').addEventListener('click', () => openChatPanel());
@@ -5322,6 +5952,11 @@ function wireEvents() {
     const deleteModal = $('delete-chat-modal');
     if (deleteModal && !deleteModal.classList.contains('hidden')) {
       cancelDeleteChat();
+      return;
+    }
+    const arcadeModal = $('arcade-modal');
+    if (arcadeModal && !arcadeModal.classList.contains('hidden')) {
+      closeArcade();
       return;
     }
     const profileModal = $('profile-modal');
