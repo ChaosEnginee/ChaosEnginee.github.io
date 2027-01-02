@@ -1,4 +1,5 @@
 import { DiscordSDK } from './sdk/index.mjs';
+import { buildReconCard } from './recon.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -182,15 +183,25 @@ async function establishSession() {
   return data;
 }
 
+function trimLines() {
+  while (els.lines.childElementCount > 1200) {
+    els.lines.removeChild(els.lines.firstChild);
+  }
+}
+
 function addLine(line, { scroll = true } = {}) {
+  if (line && line.kind === 'recon' && line.data) {
+    const node = buildReconCard(line, { owner: state.owner });
+    els.lines.appendChild(node);
+    trimLines();
+    if (scroll) scrollTerminal();
+    return;
+  }
   const div = document.createElement('div');
   div.className = `line ${line.kind || 'out'}`;
   div.textContent = line.text == null ? '' : String(line.text);
   els.lines.appendChild(div);
-  // Cap DOM nodes.
-  while (els.lines.childElementCount > 1200) {
-    els.lines.removeChild(els.lines.firstChild);
-  }
+  trimLines();
   if (scroll) scrollTerminal();
 }
 
@@ -472,9 +483,11 @@ els.input.addEventListener('keydown', (ev) => {
   }
 });
 
-// Focus input when owner clicks terminal.
-els.terminal.addEventListener('click', () => {
-  if (state.owner) els.input.focus();
+// Focus input when owner clicks terminal (but not when interacting with dashboard cards).
+els.terminal.addEventListener('click', (ev) => {
+  if (!state.owner) return;
+  if (ev.target && ev.target.closest && ev.target.closest('.recon-line-wrap')) return;
+  els.input.focus();
 });
 
 function startBoot() {
